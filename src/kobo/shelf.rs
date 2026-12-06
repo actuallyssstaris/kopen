@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use axum::{
+    body::Bytes,
     extract::{OriginalUri, State},
     http::{Method, StatusCode},
     response::{IntoResponse, Response},
@@ -14,7 +15,7 @@ use uuid::Uuid;
 
 use crate::library::models::{book_id, Book, LibraryState};
 
-use super::store;
+use super::{reviews, store};
 
 const LIST_NAME: &str = "My books";
 
@@ -56,6 +57,11 @@ fn product(book: &Book) -> Value {
         "Rating": 0,
         "TotalRating": 0,
     });
+
+    if let Some(rating) = reviews::get(&id.to_string()).and_then(|r| r.rating) {
+        product["Rating"] = json!(rating as f64);
+        product["TotalRating"] = json!(1);
+    }
 
     if let Some(series) = &book.series {
         let series_id = book_id(&format!("series|{}", series.name));
@@ -148,15 +154,21 @@ pub async fn products(
     State(library): State<Arc<Mutex<LibraryState>>>,
     method: Method,
     OriginalUri(uri): OriginalUri,
+    body: Bytes,
 ) -> Response {
-    if method != Method::GET {
-        return StatusCode::OK.into_response();
-    }
-
     let full = store::store_path(&uri);
     let (path, query) = full.split_once('?').unwrap_or((&full, ""));
     let rest = path.trim_start_matches("/products").trim_matches('/');
     let parts: Vec<&str> = rest.split('/').collect();
+
+    if method != Method::GET {
+        match parts.as_slice() {
+            [id, "rating", n] => reviews::rate(id, n.parse().unwrap_or(0)),
+            [id, "reviews"] => reviews::save(id, &body),
+            _ => {}
+        }
+        return StatusCode::OK.into_response();
+    }
     let books = books(&library);
 
     let body = match parts.as_slice() {
@@ -204,17 +216,21 @@ pub async fn products(
             json!({ "Items": items })
         }
         [id, "nextread"] => json!({ *id: [] }),
-        [_, "reviews"] => json!({
-            "ReviewSummary": {},
-            "Items": [],
-            "TotalPageCount": 0,
-            "CurrentPageIndex": 0,
-        }),
+        [id, "reviews"] => reviews::for_book(id),
         [_, _] => page(Vec::new(), query),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
 
     Json(body).into_response()
+}
+
+// GET /user/reviews?ProductIds=a,b
+pub async fn user_reviews(OriginalUri(uri): OriginalUri) -> Response {
+    let full = store::store_path(&uri);
+    let query = full.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let ids = param(query, "ProductIds").unwrap_or_default();
+    let ids: Vec<&str> = ids.split(',').filter(|id| !id.is_empty()).collect();
+    Json(reviews::mine(&ids)).into_response()
 }
 
 // Store side lists that would show Kobo's catalog.

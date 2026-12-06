@@ -33,6 +33,7 @@ pub fn create_kobo_router() -> Router<Arc<Mutex<LibraryState>>> {
             .route("/products/{*rest}", any(shelf::products))
             .route("/user/recommendations", get(shelf::empty_page))
             .route("/user/wishlist", get(shelf::empty_page))
+            .route("/user/reviews", get(shelf::user_reviews))
             .nest("/library", create_library_router())
             .fallback(store::forward);
     }

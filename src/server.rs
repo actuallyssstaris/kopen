@@ -49,7 +49,7 @@ pub async fn start_server() {
             create_kobo_router().layer(CompressionLayer::new()),
         )
         .nest(&format!("/{api_key}/download"), create_download_router())
-        .merge(kobo::covers::create_cover_router(&format!("/{api_key}")))
+        .merge(kobo::covers::create_cover_router(&format!("/{api_key}/covers")))
         .merge(drop::create_drop_router(&format!("/{api_key}")))
         .merge(read::create_read_router().layer(CompressionLayer::new()))
         .fallback(not_found)

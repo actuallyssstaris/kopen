@@ -118,13 +118,13 @@ fn patch(root: &mut Value) {
         resources.insert(
             "image_url_template".to_string(),
             Value::String(format!(
-                "{base}/{key}/{{ImageId}}/{{width}}/{{height}}/false/image.jpg"
+                "{base}/{key}/covers/{{ImageId}}/{{width}}/{{height}}/false/image.jpg"
             )),
         );
         resources.insert(
             "image_url_quality_template".to_string(),
             Value::String(format!(
-                "{base}/{key}/{{ImageId}}/{{width}}/{{height}}/{{Quality}}/{{isGreyscale}}/image.jpg"
+                "{base}/{key}/covers/{{ImageId}}/{{width}}/{{height}}/{{Quality}}/{{isGreyscale}}/image.jpg"
             )),
         );
         resources.insert(

@@ -38,7 +38,8 @@ Press Sync.
 
 ## Next
 
-- Kobo store next to your own books
+- Store tab shows your own books (search, lists, book pages)
+- Kobo purchases still sync
 - Switch servers from a NickelMenu entry
 - Bookmarks and highlights
 - Collections

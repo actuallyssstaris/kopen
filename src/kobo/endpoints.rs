@@ -8,14 +8,14 @@ use crate::{
 use super::{
     library::create_library_router,
     models::{AuthDeviceRequest, AuthDeviceResponse},
-    store,
+    shelf, store,
 };
 
 use axum::{
     body::Bytes,
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{any, get, post},
     Json, Router,
 };
 use serde_json::Value;
@@ -29,6 +29,10 @@ pub fn create_kobo_router() -> Router<Arc<Mutex<LibraryState>>> {
 
         return Router::new()
             .route("/initialization", get(handle_store_initialization))
+            .route("/products", any(shelf::products))
+            .route("/products/{*rest}", any(shelf::products))
+            .route("/user/recommendations", get(shelf::empty_page))
+            .route("/user/wishlist", get(shelf::empty_page))
             .nest("/library", create_library_router())
             .fallback(store::forward);
     }

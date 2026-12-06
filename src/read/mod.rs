@@ -329,8 +329,8 @@ fn render_book_item(book: &Book, state: Option<&Progress>, key: &str) -> String 
     let percent = state.map(|state| state.percent).unwrap_or_default();
     let finished = is_finished(state);
     let in_progress = !finished && is_active(state);
-    let cover = format!("/{key}/{}/{}/{}/false/image.jpg", book.id, THUMB.0, THUMB.1);
-    let crisp = format!("/{key}/{}/{}/{}/false/image.jpg", book.id, COVER.0, COVER.1);
+    let cover = format!("/{key}/covers/{}/{}/{}/false/image.jpg", book.id, THUMB.0, THUMB.1);
+    let crisp = format!("/{key}/covers/{}/{}/{}/false/image.jpg", book.id, COVER.0, COVER.1);
 
     let meter = if finished {
         r#"<progress max="100" value="100.0"></progress><span>Finished</span>"#.to_string()
@@ -406,11 +406,11 @@ fn build_shelf(library_path: &str, books: &[Book], library_version: u64, generat
                     .find(|(_, state)| !is_finished(*state))
                     .unwrap_or(&books[0]);
                 let cover = format!(
-                    "/{key}/{}/{}/{}/false/image.jpg",
+                    "/{key}/covers/{}/{}/{}/false/image.jpg",
                     top_book.id, THUMB.0, THUMB.1
                 );
                 let crisp = format!(
-                    "/{key}/{}/{}/{}/false/image.jpg",
+                    "/{key}/covers/{}/{}/{}/false/image.jpg",
                     top_book.id, COVER.0, COVER.1
                 );
                 let meter = if done == total {

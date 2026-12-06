@@ -8,19 +8,31 @@ use crate::{
 use super::{
     library::create_library_router,
     models::{AuthDeviceRequest, AuthDeviceResponse},
+    store,
 };
 
 use axum::{
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    body::Bytes,
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use serde_json::Value;
+use tracing::info;
 
 const INITIALIZATION_DATA: &str = include_str!("./data/initialization.json");
 
 pub fn create_kobo_router() -> Router<Arc<Mutex<LibraryState>>> {
+    if store::enabled() {
+        info!("kobo store: on, unknown requests go to storeapi.kobo.com");
+
+        return Router::new()
+            .route("/initialization", get(handle_store_initialization))
+            .nest("/library", create_library_router())
+            .fallback(store::forward);
+    }
+
     Router::new()
         .route("/auth/device", post(handle_auth_device))
         .route("/user/profile", get(stub))
@@ -53,37 +65,73 @@ async fn handle_initialization() -> Response {
     (headers, initialization()).into_response()
 }
 
+// Kobo's own resource list, with sync and covers pointed back at us.
+async fn handle_store_initialization(headers: HeaderMap) -> Response {
+    let reply = store::send(
+        Method::GET,
+        "/initialization",
+        &store::without_gzip(&headers),
+        Bytes::new(),
+    )
+    .await;
+
+    let Some(reply) = reply.filter(|reply| reply.status().is_success()) else {
+        return handle_initialization().await;
+    };
+
+    let token = reply.headers().get("x-kobo-apitoken").cloned();
+    let Ok(mut root) = reply.json::<Value>().await else {
+        return handle_initialization().await;
+    };
+
+    patch(&mut root);
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    if let Some(token) = token {
+        headers.insert("x-kobo-apitoken", token);
+    }
+
+    (headers, root.to_string()).into_response()
+}
+
 fn initialization() -> &'static str {
     static INITIALIZED: OnceLock<String> = OnceLock::new();
 
     INITIALIZED.get_or_init(|| {
         let mut root: Value =
             serde_json::from_str(INITIALIZATION_DATA).unwrap_or(Value::Null);
-        let base = public_base();
-        let key = api_key();
-
-        if let Some(resources) = root.get_mut("Resources").and_then(Value::as_object_mut) {
-            resources.insert("image_host".to_string(), Value::String(base.to_string()));
-            resources.insert(
-                "image_url_template".to_string(),
-                Value::String(format!(
-                    "{base}/{key}/{{ImageId}}/{{width}}/{{height}}/false/image.jpg"
-                )),
-            );
-            resources.insert(
-                "image_url_quality_template".to_string(),
-                Value::String(format!(
-                    "{base}/{key}/{{ImageId}}/{{width}}/{{height}}/{{Quality}}/{{isGreyscale}}/image.jpg"
-                )),
-            );
-            resources.insert(
-                "library_sync".to_string(),
-                Value::String(format!("{base}/{key}/kobo/v1/library/sync")),
-            );
-        }
-
+        patch(&mut root);
         root.to_string()
     })
+}
+
+fn patch(root: &mut Value) {
+    let base = public_base();
+    let key = api_key();
+
+    if let Some(resources) = root.get_mut("Resources").and_then(Value::as_object_mut) {
+        resources.insert("image_host".to_string(), Value::String(base.to_string()));
+        resources.insert(
+            "image_url_template".to_string(),
+            Value::String(format!(
+                "{base}/{key}/{{ImageId}}/{{width}}/{{height}}/false/image.jpg"
+            )),
+        );
+        resources.insert(
+            "image_url_quality_template".to_string(),
+            Value::String(format!(
+                "{base}/{key}/{{ImageId}}/{{width}}/{{height}}/{{Quality}}/{{isGreyscale}}/image.jpg"
+            )),
+        );
+        resources.insert(
+            "library_sync".to_string(),
+            Value::String(format!("{base}/{key}/kobo/v1/library/sync")),
+        );
+    }
 }
 
 async fn stub() -> (StatusCode, &'static str) {

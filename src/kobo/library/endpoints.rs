@@ -5,8 +5,8 @@ use std::{
 
 use axum::{
     body::Bytes,
-    extract::{Path, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    extract::{OriginalUri, Path, State},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
@@ -16,7 +16,7 @@ use flate2::{write::GzEncoder, Compression};
 use tracing::{debug, info, warn};
 
 use crate::{
-    kobo::models::SyncToken,
+    kobo::{models::SyncToken, store},
     library::{
         models::{refresh, retire, Book, LibraryState},
         progress,
@@ -41,14 +41,18 @@ pub fn create_library_router() -> Router<Arc<Mutex<LibraryState>>> {
         .route("/{book_id}", delete(handle_delete))
         .route("/{book_id}/state", get(handle_state).put(handle_book_state))
         .route("/{book_id}/metadata", get(handle_metadata))
-        .route("/tags/{book_or_tag_id}/items", post(stub))
-        .route("/tags/{book_or_tag_id}/items/delete", post(stub))
+        .route("/tags/{book_or_tag_id}/items", post(tags))
+        .route("/tags/{book_or_tag_id}/items/delete", post(tags))
         .route("/sync", get(handle_sync))
+        .fallback(store::forward)
 }
 
 async fn handle_state(
     State(library): State<Arc<Mutex<LibraryState>>>,
     Path(book_id): Path<String>,
+    method: Method,
+    uri: OriginalUri,
+    headers: HeaderMap,
 ) -> Response {
     let (found, library_path) = {
         let state = library
@@ -62,7 +66,7 @@ async fn handle_state(
     };
 
     let Some(id) = found else {
-        return StatusCode::NOT_FOUND.into_response();
+        return not_ours(method, uri, headers, Bytes::new(), StatusCode::NOT_FOUND).await;
     };
 
     let states = tokio::task::spawn_blocking(move || progress::load(&library_path, &book_id))
@@ -79,6 +83,9 @@ async fn handle_state(
 async fn handle_book_state(
     State(library): State<Arc<Mutex<LibraryState>>>,
     Path(book_id): Path<String>,
+    method: Method,
+    uri: OriginalUri,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let (found, library_path) = {
@@ -93,7 +100,7 @@ async fn handle_book_state(
     };
 
     if !found {
-        return StatusCode::NOT_FOUND.into_response();
+        return not_ours(method, uri, headers, body, StatusCode::NOT_FOUND).await;
     }
 
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
@@ -179,6 +186,9 @@ async fn handle_book_state(
 async fn handle_metadata(
     State(library): State<Arc<Mutex<LibraryState>>>,
     Path(book_id): Path<String>,
+    method: Method,
+    uri: OriginalUri,
+    headers: HeaderMap,
 ) -> Response {
     let metadata = {
         let library = library
@@ -191,13 +201,16 @@ async fn handle_metadata(
 
     match metadata {
         Some(metadata) => Json(vec![metadata]).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+        None => not_ours(method, uri, headers, Bytes::new(), StatusCode::NOT_FOUND).await,
     }
 }
 
 async fn handle_delete(
     State(library): State<Arc<Mutex<LibraryState>>>,
     Path(book_id): Path<String>,
+    method: Method,
+    uri: OriginalUri,
+    headers: HeaderMap,
 ) -> Response {
     let (found, library_path) = {
         let state = library
@@ -212,7 +225,7 @@ async fn handle_delete(
 
     let Some(path) = found else {
         debug!("delete for unknown book {book_id}");
-        return StatusCode::NO_CONTENT.into_response();
+        return not_ours(method, uri, headers, Bytes::new(), StatusCode::NO_CONTENT).await;
     };
 
     match retire(&library_path, &path).await {
@@ -230,8 +243,23 @@ async fn handle_delete(
     StatusCode::NO_CONTENT.into_response()
 }
 
-async fn stub() -> StatusCode {
-    StatusCode::OK
+// A store book, or something we don't handle: Kobo answers if the store is on.
+async fn not_ours(
+    method: Method,
+    uri: OriginalUri,
+    headers: HeaderMap,
+    body: Bytes,
+    otherwise: StatusCode,
+) -> Response {
+    if store::enabled() {
+        store::forward(method, uri, headers, body).await
+    } else {
+        otherwise.into_response()
+    }
+}
+
+async fn tags(method: Method, uri: OriginalUri, headers: HeaderMap, body: Bytes) -> Response {
+    not_ours(method, uri, headers, body, StatusCode::OK).await
 }
 
 async fn handle_sync(
@@ -252,6 +280,10 @@ async fn handle_sync(
         .get(SYNCTOKEN_HEADER)
         .and_then(|value| value.to_str().ok())
         .and_then(SyncToken::decode);
+
+    if store::enabled() {
+        return sync_with_store(version, state, books, library_path, known, headers).await;
+    }
 
     let compressed = accepts_gzip(&headers);
     let (body, encoded) = match known {
@@ -284,6 +316,87 @@ async fn handle_sync(
     }
 
     (StatusCode::OK, response_headers, body).into_response()
+}
+
+// Our books plus whatever Kobo says changed in the store library.
+async fn sync_with_store(
+    version: u64,
+    state: u64,
+    books: Arc<Vec<Book>>,
+    library_path: String,
+    known: Option<SyncToken>,
+    headers: HeaderMap,
+) -> Response {
+    let ours_current = known
+        .as_ref()
+        .is_some_and(|token| token.current(version, state));
+
+    let mut events: Vec<serde_json::Value> = if ours_current {
+        Vec::new()
+    } else {
+        let (body, _) = tokio::task::spawn_blocking(move || {
+            sync_body(version, state, &books, &library_path, false)
+        })
+        .await
+        .unwrap_or_else(|_| (Bytes::from_static(b"[]"), false));
+
+        serde_json::from_slice(&body).unwrap_or_default()
+    };
+
+    let mut ask = store::without_gzip(&headers);
+    ask.remove(SYNCTOKEN_HEADER);
+    if let Some(Ok(value)) = known
+        .as_ref()
+        .and_then(|token| token.kobo.as_deref())
+        .map(HeaderValue::from_str)
+    {
+        ask.insert(SYNCTOKEN_HEADER, value);
+    }
+
+    let mut token = SyncToken::new(version, state);
+    token.kobo = known.and_then(|token| token.kobo);
+
+    let mut response_headers = HeaderMap::new();
+
+    if let Some(reply) = store::send(Method::GET, "/library/sync", &ask, Bytes::new()).await {
+        // Expired login and the like: let the device deal with it as usual.
+        if !reply.status().is_success() {
+            return store::into_response(reply).await;
+        }
+
+        let reply_headers = reply.headers().clone();
+        if let Some(kobo) = reply_headers
+            .get(SYNCTOKEN_HEADER)
+            .and_then(|value| value.to_str().ok())
+        {
+            token.kobo = Some(kobo.to_string());
+        }
+        if let Some(more) = reply_headers.get("x-kobo-sync") {
+            response_headers.insert("x-kobo-sync", more.clone());
+        }
+
+        match reply.json::<Vec<serde_json::Value>>().await {
+            Ok(store_events) => events.extend(store_events),
+            Err(error) => warn!("kobo store sync unreadable: {error}"),
+        }
+    }
+
+    if let Ok(value) = HeaderValue::try_from(token.encode()) {
+        response_headers.insert(SYNCTOKEN_HEADER, value);
+    }
+    response_headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+
+    let json = serde_json::to_vec(&events).unwrap_or_default();
+    if accepts_gzip(&headers) {
+        response_headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        response_headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+        return (StatusCode::OK, response_headers, gzip(&json)).into_response();
+    }
+
+    (StatusCode::OK, response_headers, json).into_response()
 }
 
 fn accepts_gzip(headers: &HeaderMap) -> bool {

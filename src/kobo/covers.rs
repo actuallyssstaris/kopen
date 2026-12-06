@@ -8,10 +8,12 @@ use std::{
 use axum::{
     extract::{Path, State},
     http::{header, StatusCode},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Redirect, Response},
     routing::get,
     Router,
 };
+
+use super::store;
 use epub::doc::EpubDoc;
 use image::{
     codecs::jpeg::JpegEncoder, imageops::FilterType, DynamicImage, ExtendedColorType, ImageReader,
@@ -38,7 +40,7 @@ pub fn create_cover_router(prefix: &str) -> Router<Arc<Mutex<LibraryState>>> {
 
 async fn handle_cover(
     State(library): State<Arc<Mutex<LibraryState>>>,
-    Path((book_id, width, height, _)): Path<(String, String, String, String)>,
+    Path((book_id, width, height, image)): Path<(String, String, String, String)>,
 ) -> Response {
     let path = {
         let library = library
@@ -48,6 +50,14 @@ async fn handle_cover(
     };
 
     let Some(path) = path else {
+        // Not ours, so it's a store book: Kobo has the cover.
+        if store::enabled() {
+            return Redirect::temporary(&format!(
+                "{}/{book_id}/{width}/{height}/{image}",
+                store::COVERS
+            ))
+            .into_response();
+        }
         return StatusCode::NOT_FOUND.into_response();
     };
 

@@ -27,3 +27,4 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 flate2 = "1"
 epub = "2.1.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }

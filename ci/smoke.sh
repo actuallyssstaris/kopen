@@ -193,8 +193,8 @@ say "retention" "expired removed, fresh kept"
 
 section "auth"
 check "without key" "$(status "$BASE/kobo/v1/user/profile")" 404
-check "wrong key" "$(status "$BASE/not-the-key/kobo/v1/user/profile")" 404
-check "right key" "$(status "$(api /kobo/v1/user/profile)")" 200
+check "wrong password" "$(status "$BASE/not-the-key/kobo/v1/user/profile")" 404
+check "right password" "$(status "$(api /kobo/v1/user/profile)")" 200
 check "doubled v1" "$(status "$(api /kobo/v1/v1/initialization)")" 404
 check "download without key" "$(status "$BASE/download/x/EPUB/y.epub")" 404
 
@@ -244,16 +244,16 @@ grab url "$blame" '.NewEntitlement.BookMetadata.DownloadUrls[0].Url'
 
 check "metadata" "$(status "$(api /kobo/v1/library/$book_id/metadata)")" 200
 check "state" "$(status "$(api /kobo/v1/library/$book_id/state)")" 200
-check "cover" "$(status "$(api "/$book_id/149/223/false/image.jpg")")" 200
-check "cover type" "$(header content-type "$(api "/$book_id/149/223/false/image.jpg")")" image/jpeg
+check "cover" "$(status "$(api "/covers/$book_id/149/223/false/image.jpg")")" 200
+check "cover type" "$(header content-type "$(api "/covers/$book_id/149/223/false/image.jpg")")" image/jpeg
 
-read_dims thumb "$(api "/$book_id/149/223/70/False/image.jpg")"
+read_dims thumb "$(api "/covers/$book_id/149/223/70/False/image.jpg")"
 case $thumb in
     148x223 | 149x223) say "cover thumb" "$thumb" ;;
     *) fail "cover thumb: unexpected $thumb" ;;
 esac
 
-read_dims large "$(api "/$book_id/1264/1680/80/False/image.jpg")"
+read_dims large "$(api "/covers/$book_id/1264/1680/80/False/image.jpg")"
 check "cover large" "$large" 800x1200
 for cover_size in 149x223 355x530 1264x1680; do
     [ -f "$COVERS/$book_id-$cover_size.jpg" ] || fail "the $cover_size cover of the tested book is not cached"
@@ -315,10 +315,10 @@ body=$(curl -s -L -F "file=@$WORK/notes.txt" "$(api /drop/upload)")
 rm -f "$LIB/drop-test.kepub.epub"
 
 section "root"
-check "root offers the key" "$(status "$BASE/")" 200
-[[ $(curl -s "$BASE/") == *'name="key"'* ]] || fail "root did not ask for the key"
+check "root offers sign-in" "$(status "$BASE/")" 200
+[[ $(curl -s "$BASE/") == *'name="password"'* ]] || fail "root did not ask for a password"
 [[ $(curl -s "$BASE/") == *'name="file"'* ]] && fail "root showed the upload without a key"
-[[ $(curl -s "$BASE/?status=bad") == *"does not match"* ]] || fail "a wrong key was not explained"
+[[ $(curl -s "$BASE/?status=bad") == *"Wrong username or password"* ]] || fail "a wrong password was not explained"
 check "drop needs a cookie" "$(status "$BASE/drop")" 303
 check "favicon" "$(status "$BASE/favicon.ico")" 200
 check "page style" "$(status "$BASE/page.css")" 200
@@ -338,12 +338,12 @@ if command -v node >/dev/null; then
 fi
 
 jar=$WORK/jar.txt
-check "wrong key" "$(curl -s -o /dev/null -w '%{http_code}' -c "$jar" -d "key=wrong" "$BASE/")" 303
+check "wrong key" "$(curl -s -o /dev/null -w '%{http_code}' -c "$jar" -d "username=admin" -d "password=wrong" "$BASE/login")" 303
 [[ $(curl -s -b "$jar" "$BASE/") == *'name="file"'* ]] && fail "a wrong key unlocked the page"
 
-check "right key" "$(curl -s -o /dev/null -w '%{http_code}' -c "$jar" -d "key=$KEY" "$BASE/")" 303
+check "right key" "$(curl -s -o /dev/null -w '%{http_code}' -c "$jar" -d "username=admin" -d "password=$KEY" "$BASE/login")" 303
 [[ $(curl -s -b "$jar" "$BASE/drop") == *'name="file"'* ]] || fail "the right key did not unlock the drop page"
-[[ $(curl -s -b "$jar" "$BASE/") == *'class="shelf-grid"'* ]] || fail "the right key did not unlock the shelf"
+[[ $(curl -s -b "$jar" "$BASE/shelf") == *'class="shelf-grid"'* ]] || fail "the right key did not unlock the shelf"
 
 check "upload without a cookie" "$(status -X POST -F "file=@$WORK/drop-test.kepub.epub" "$BASE/upload")" 303
 
@@ -359,7 +359,7 @@ for _ in $(seq 1 20); do
 done
 
 check "read redirects to the shelf" "$(status "$BASE/read")" 303
-shelf=$(curl -s -b "$jar" "$BASE/")
+shelf=$(curl -s -b "$jar" "$BASE/shelf")
 [[ $shelf == *'class="shelf-grid"'* ]] || fail "the shelf does not render"
 [[ $shelf == *'/reader.css'* ]] || fail "the shelf does not ask for the reader stylesheet"
 [[ $(curl -s "$BASE/reader.css") == *'#page[hidden]'* ]] || fail "the reader css leaves the empty frame on top of the page plate"
@@ -367,8 +367,8 @@ book=$(sed -n 's#.*href="/read/\([0-9a-f-]\{36\}\)".*#\1#p' <<< "$shelf" | head 
 [ -n "$book" ] || fail "the shelf shows no book"
 
 check "reader page" "$(status -b "$jar" "$BASE/read/$book")" 200
-check "shelf gzip" "$(header_value content-encoding "$BASE/" -b "$jar" -H 'Accept-Encoding: gzip')" gzip
-check "shelf is never cached" "$(header_value cache-control "$BASE/" -b "$jar")" no-store
+check "shelf gzip" "$(header_value content-encoding "$BASE/shelf" -b "$jar" -H 'Accept-Encoding: gzip')" gzip
+check "shelf is never cached" "$(header_value cache-control "$BASE/shelf" -b "$jar")" no-store
 check "versioned asset is immutable" \
     "$(header_value cache-control "$BASE/reader.css?v=1" | grep -c immutable)" 1
 manifest=$(curl -s -b "$jar" "$BASE/read/$book/manifest")
@@ -424,11 +424,11 @@ check "icon 192" "$(status "$BASE/icon-192.png")" 200
 check "icon 512" "$(status "$BASE/icon-512.png")" 200
 check "icon maskable" "$(status "$BASE/icon-maskable-512.png")" 200
 check "offline page" "$(status "$BASE/offline")" 200
-[[ $(curl -s -b "$jar" "$BASE/") == *'rel="manifest"'* ]] || fail "the shelf does not link the manifest"
-[[ $(curl -s -b "$jar" "$BASE/") == *'apple-mobile-web-app-capable'* ]] || fail "the shelf carries no ios standalone meta"
+[[ $(curl -s -b "$jar" "$BASE/shelf") == *'rel="manifest"'* ]] || fail "the shelf does not link the manifest"
+[[ $(curl -s -b "$jar" "$BASE/shelf") == *'apple-mobile-web-app-capable'* ]] || fail "the shelf carries no ios standalone meta"
 
 section "merge"
-shelf=$(curl -s -b "$jar" "$BASE/")
+shelf=$(curl -s -b "$jar" "$BASE/shelf")
 second=$(grep -o 'href="/read/[0-9a-f-]\{36\}"' <<< "$shelf" | sed 's#href="/read/##; s#"##' | sed -n 2p)
 [ -n "$second" ] || fail "the shelf shows fewer than two books"
 
@@ -437,7 +437,7 @@ status -X PUT -b "$jar" -H 'content-type: application/json' \
     -d '{"percent":40,"chapter":"a","chapter_percent":10,"page":0,"status":"Reading"}' \
     "$BASE/read/$second/progress" > /dev/null
 
-shelf=$(curl -s -b "$jar" "$BASE/")
+shelf=$(curl -s -b "$jar" "$BASE/shelf")
 first=$(grep -o 'href="/read/[0-9a-f-]\{36\}"' <<< "$shelf" | sed 's#href="/read/##; s#"##' | sed -n 1p)
 [ "$first" = "$second" ] || fail "a book with fresh progress is not on top"
 row=$(grep "data-book=\"$second\"" <<< "$shelf")
@@ -459,7 +459,7 @@ status -X PUT -H 'content-type: application/json' \
 json "unread resets the position" "$(cat "$LIB/.kobink-progress/$second.json")" '.percent == 0' true
 json "unread resets the status" "$(cat "$LIB/.kobink-progress/$second.json")" '.status == "ReadyToRead"' true
 
-shelf=$(curl -s -b "$jar" "$BASE/")
+shelf=$(curl -s -b "$jar" "$BASE/shelf")
 first=$(grep -o 'href="/read/[0-9a-f-]\{36\}"' <<< "$shelf" | sed 's#href="/read/##; s#"##' | sed -n 1p)
 [ "$first" != "$second" ] || fail "an unread book still sorts as recently read"
 row=$(grep "data-book=\"$second\"" <<< "$shelf")
@@ -469,7 +469,7 @@ status -X PUT -H 'content-type: application/json' \
     -d '{"ReadingStates":[{"CurrentBookmark":{"ProgressPercent":12,"ContentSourceProgressPercent":5,"Location":{"Source":"a","Type":"KoboSpan","Value":""}},"StatusInfo":{"Status":"Finished"}}]}' \
     "$(api "/kobo/v1/library/$second/state")" > /dev/null
 json "finished is 100%" "$(cat "$LIB/.kobink-progress/$second.json")" '.percent == 100' true
-shelf=$(curl -s -b "$jar" "$BASE/")
+shelf=$(curl -s -b "$jar" "$BASE/shelf")
 row=$(grep "data-book=\"$second\"" <<< "$shelf")
 [[ $row == *'data-action="unread"'* && $row != *'data-action="read"'* ]] || fail "finished book should only show the unread cover button"
 

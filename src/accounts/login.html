@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Sign in - kOpen</title>
+<title>{{TITLE}} - kOpen</title>
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" type="image/png" href="/favicon-32.png?v=2" sizes="32x32">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
@@ -19,18 +19,12 @@
 
   <section class="gate-form">
     <a class="logo" href="/">k<span>Open</span></a>
-    <h1>Sign in</h1>
-    <p class="muted">Use the key from your Kobo's sync address. It comes right after the domain.</p>
+    <h1>{{TITLE}}</h1>
+    <p class="muted">{{LEAD}}</p>
 
     {{NOTICE}}
 
-    <form method="post" action="/">
-      <label class="field">
-        <span>Library key</span>
-        <input type="password" name="key" autocomplete="current-password" required autofocus>
-      </label>
-      <button class="btn primary block">Continue</button>
-    </form>
+    {{FORM}}
 
     <p class="fine">kOpen is your own Kobo cloud. Nothing leaves this server.</p>
   </section>

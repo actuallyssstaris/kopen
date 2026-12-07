@@ -389,28 +389,169 @@ function stats() {
 
 // account
 
-function account() {
+const ago = (s) => (s ? new Date(s * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
+const device = (agent) => {
+  const os = /iPhone|iPad/.test(agent) ? "iOS" : /Android/.test(agent) ? "Android" : /Windows/.test(agent) ? "Windows" : /Mac OS/.test(agent) ? "macOS" : /Linux/.test(agent) ? "Linux" : "Unknown";
+  const app = /Edg\//.test(agent) ? "Edge" : /Firefox\//.test(agent) ? "Firefox" : /Chrome\//.test(agent) ? "Chrome" : /Safari\//.test(agent) ? "Safari" : "Browser";
+  return `${app} on ${os}`;
+};
+
+async function send(method, url, body) {
+  const res = await fetch(url, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  if (!res.ok) throw new Error((await res.text()) || `Error ${res.status}`);
+  return res.status === 204 ? null : res.json();
+}
+
+function bind(sel, fn) {
+  const el = app.querySelector(sel);
+  if (el) el.onclick = (e) => { e.preventDefault(); fn(e); };
+}
+
+async function account() {
   title("Account");
-  const sync = `${location.origin}/${KEY}/kobo`;
+  app.innerHTML = `<div class="page-head"><h1>Account</h1></div><p class="muted">Loading…</p>`;
+  let me, list;
+  try { [me, list] = await Promise.all([send("GET", "/api/me"), send("GET", "/api/me/sessions")]); }
+  catch { app.innerHTML = `<p class="muted">Could not load your account.</p>`; return; }
+  const linked = new URL(location.href).searchParams.get("linked");
+  if (linked) { toast(linked === "ok" ? "Login linked" : "That login belongs to another account"); history.replaceState(null, "", "/store/account"); }
+
+  const providers = me.providers.map((p) => me.logins.includes(p.id)
+    ? `<div class="line"><span>${esc(p.name)} <em class="muted">linked</em></span><button class="btn" data-unlink="${esc(p.id)}">Unlink</button></div>`
+    : `<div class="line"><span>${esc(p.name)}</span><a class="btn" href="/auth/${enc(p.id)}/start?link=1">Link</a></div>`).join("");
+
   app.innerHTML = `
-    <div class="page-head"><h1>Account</h1></div>
+    <div class="page-head"><h1>Account</h1><p class="muted">Signed in as <b>${esc(me.username)}</b>${me.role === "admin" ? " · admin" : ""}</p></div>
     <section class="panel">
       <h2>Kobo sync address</h2>
       <p class="muted">Set this as <code>api_endpoint</code> in your Kobo's config, or add it in WayPoint. Keep it private: it works like a password.</p>
       <div class="copy"><code data-sync>••••••••••••••••••••••••</code><button class="btn" data-reveal>Show</button><button class="btn" data-copy>Copy</button></div>
+      <p><button class="btn" data-rotate>Make a new address</button></p>
+    </section>
+    <div class="split">
+      <section class="panel"><h2>Profile</h2>
+        <form data-profile><label class="field"><span>Display name</span><input name="display" value="${esc(me.display)}" maxlength="60"></label><button class="btn">Save</button></form>
+      </section>
+      <section class="panel"><h2>Password</h2>
+        <form data-password>
+          <label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password" required></label>
+          <label class="field"><span>New password</span><input type="password" name="new" autocomplete="new-password" minlength="10" required></label>
+          <button class="btn">Change password</button>
+        </form>
+      </section>
+    </div>
+    <section class="panel"><h2>Two-step sign-in</h2><div data-totp></div></section>
+    ${providers ? `<section class="panel"><h2>Linked logins</h2><p class="muted">Sign in with these instead of your password.</p>${providers}</section>` : ""}
+    <section class="panel"><h2>Sessions</h2><p class="muted">Browsers signed in to your account.</p>
+      ${list.map((s) => `<div class="line"><span>${esc(device(s.agent))} · ${esc(s.ip)}<br><em class="muted">last seen ${ago(s.seen)}</em></span>${s.current ? `<em class="muted">this browser</em>` : `<button class="btn" data-end="${esc(s.id)}">Sign out</button>`}</div>`).join("")}
     </section>
     <div class="split">
       <section class="panel"><h2>Appearance</h2><p class="muted">Light or dark, saved in this browser.</p><button class="btn" data-theme-btn>${theme() === "dark" ? "Use light mode" : "Use dark mode"}</button></section>
       <section class="panel"><h2>Session</h2><p class="muted">Sign out of kOpen on this browser.</p><form method="post" action="/logout"><button class="btn">Sign out</button></form></section>
     </div>`;
+
+  let sync = me.sync;
   const code = app.querySelector("[data-sync]");
-  app.querySelector("[data-reveal]").onclick = (e) => {
+  bind("[data-reveal]", (e) => {
     const shown = e.target.textContent === "Hide";
     code.textContent = shown ? "••••••••••••••••••••••••" : sync;
     e.target.textContent = shown ? "Show" : "Hide";
+  });
+  bind("[data-copy]", () => navigator.clipboard?.writeText(sync).then(() => toast("Copied"), () => toast("Copy failed")));
+  bind("[data-rotate]", async () => {
+    const password = prompt("The old address stops working and your Kobo must be set to the new one.\n\nYour password:");
+    if (!password) return;
+    try { sync = (await send("POST", "/api/me/token", { password })).sync; code.textContent = sync; toast("New address made"); } catch (e) { toast(e.message); }
+  });
+  app.querySelector("[data-profile]").onsubmit = async (e) => {
+    e.preventDefault();
+    try { await send("PUT", "/api/me", { display: new FormData(e.target).get("display") }); toast("Saved"); } catch (e) { toast(e.message); }
   };
-  app.querySelector("[data-copy]").onclick = () => navigator.clipboard?.writeText(sync).then(() => toast("Copied"), () => toast("Copy failed"));
-  app.querySelector("[data-theme-btn]").onclick = () => { toggleTheme(); account(); };
+  app.querySelector("[data-password]").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try { await send("POST", "/api/me/password", { current: f.get("current"), new: f.get("new") }); e.target.reset(); toast("Password changed. Other browsers were signed out."); } catch (e) { toast(e.message); }
+  };
+  app.querySelectorAll("[data-unlink]").forEach((b) => (b.onclick = async () => { await send("DELETE", `/api/me/logins/${enc(b.dataset.unlink)}`).catch(() => {}); account(); }));
+  app.querySelectorAll("[data-end]").forEach((b) => (b.onclick = async () => { await send("DELETE", `/api/me/sessions/${enc(b.dataset.end)}`).catch(() => {}); account(); }));
+  bind("[data-theme-btn]", () => { toggleTheme(); account(); });
+  totpBox(me);
+}
+
+function totpBox(me) {
+  const box = app.querySelector("[data-totp]");
+  if (me.totp) {
+    box.innerHTML = `<p class="muted">On. Sign-in asks for a code from your authenticator app.</p><button class="btn" data-off>Turn off</button>`;
+    box.querySelector("[data-off]").onclick = async () => {
+      const password = prompt("Your password:");
+      if (!password) return;
+      try { await send("POST", "/api/me/totp/off", { password }); me.totp = false; totpBox(me); toast("Two-step sign-in is off"); } catch (e) { toast(e.message); }
+    };
+    return;
+  }
+  box.innerHTML = `<p class="muted">Off. Add a code from an authenticator app (Aegis, 2FAS, Google Authenticator…) to each sign-in.</p><button class="btn" data-on>Set up</button>`;
+  box.querySelector("[data-on]").onclick = async () => {
+    let s;
+    try { s = await send("POST", "/api/me/totp"); } catch (e) { return toast(e.message); }
+    box.innerHTML = `
+      <p class="muted">Add this key to your app, or open the link on your phone. Then type the code it shows.</p>
+      <div class="copy"><code>${esc(s.secret.match(/.{1,4}/g).join(" "))}</code><a class="btn" href="${esc(s.uri)}">Open in app</a></div>
+      <form data-confirm><label class="field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button class="btn primary">Turn on</button></form>`;
+    box.querySelector("[data-confirm]").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await send("PUT", "/api/me/totp", { code: new FormData(e.target).get("code") }); me.totp = true; totpBox(me); toast("Two-step sign-in is on"); } catch (e) { toast(e.message); }
+    };
+  };
+}
+
+// admin
+
+async function admin() {
+  title("Admin");
+  let users, invites, providers;
+  try { [users, invites, providers] = await Promise.all([send("GET", "/api/admin/users"), send("GET", "/api/admin/invites"), send("GET", "/api/admin/providers")]); }
+  catch { app.innerHTML = `<p class="muted">Admins only.</p>`; return; }
+
+  app.innerHTML = `
+    <div class="page-head"><h1>Admin</h1><p class="muted">People on this server. Books are shared; progress, ratings and collections are per person.</p></div>
+    <section class="panel"><h2>Users</h2>
+      ${users.map((u) => `<div class="line"><span><b>${esc(u.username)}</b> <em class="muted">${u.role}${u.disabled ? " · disabled" : ""}${u.totp ? " · 2FA" : ""}</em><br><em class="muted">joined ${when(u.created)}</em></span>
+        <span class="actions">
+          <button class="btn" data-role="${esc(u.id)}" data-to="${u.role === "admin" ? "member" : "admin"}">${u.role === "admin" ? "Make member" : "Make admin"}</button>
+          <button class="btn" data-toggle="${esc(u.id)}" data-to="${u.disabled ? "" : "1"}">${u.disabled ? "Enable" : "Disable"}</button>
+          <button class="btn" data-reset="${esc(u.id)}">Reset password</button>
+          <button class="btn" data-del="${esc(u.id)}" data-name="${esc(u.username)}">Delete</button>
+        </span></div>`).join("")}
+    </section>
+    <section class="panel"><h2>Invites</h2><p class="muted">Links work once and expire after 7 days.</p>
+      ${invites.map((i) => `<div class="line"><span><code>${esc(i.url)}</code><br><em class="muted">${i.role} · expires ${when(i.expires)}</em></span><span class="actions"><button class="btn" data-copy-url="${esc(i.url)}">Copy</button><button class="btn" data-revoke="${esc(i.code)}">Revoke</button></span></div>`).join("")}
+      <p><button class="btn primary" data-invite="member">New invite</button> <button class="btn" data-invite="admin">New admin invite</button></p>
+    </section>
+    <section class="panel"><h2>Sign-in providers</h2>
+      ${providers.length ? providers.map((p) => `<div class="line"><span>${esc(p.name)}<br><em class="muted">callback ${esc(p.callback)}</em></span><button class="btn" data-provider="${esc(p.id)}">${p.enabled ? "Turn off" : "Turn on"}</button></div>`).join("")
+        : `<p class="muted">None set up. Add <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code>, <code>OIDC_CLIENT_SECRET</code> or <code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code> to the server's environment.</p>`}
+    </section>`;
+
+  const act = async (fn) => { try { await fn(); admin(); } catch (e) { toast(e.message); } };
+  app.querySelectorAll("[data-role]").forEach((b) => (b.onclick = () => act(() => send("PUT", `/api/admin/users/${enc(b.dataset.role)}`, { role: b.dataset.to }))));
+  app.querySelectorAll("[data-toggle]").forEach((b) => (b.onclick = () => act(() => send("PUT", `/api/admin/users/${enc(b.dataset.toggle)}`, { disabled: Boolean(b.dataset.to) }))));
+  app.querySelectorAll("[data-reset]").forEach((b) => (b.onclick = () => {
+    const password = prompt("New password (10+ characters). This also turns off their 2FA:");
+    if (password) act(() => send("PUT", `/api/admin/users/${enc(b.dataset.reset)}`, { password }));
+  }));
+  app.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => {
+    if (confirm(`Delete ${b.dataset.name}? Their progress, ratings and collections go too. Books stay.`)) act(() => send("DELETE", `/api/admin/users/${enc(b.dataset.del)}`));
+  }));
+  app.querySelectorAll("[data-invite]").forEach((b) => (b.onclick = () => act(async () => {
+    const { url } = await send("POST", "/api/admin/invites", { role: b.dataset.invite });
+    navigator.clipboard?.writeText(url).then(() => toast("Invite link copied"), () => {});
+  })));
+  app.querySelectorAll("[data-revoke]").forEach((b) => (b.onclick = () => act(() => send("DELETE", `/api/admin/invites/${enc(b.dataset.revoke)}`))));
+  app.querySelectorAll("[data-copy-url]").forEach((b) => (b.onclick = () => navigator.clipboard?.writeText(b.dataset.copyUrl).then(() => toast("Copied"))));
+  app.querySelectorAll("[data-provider]").forEach((b) => (b.onclick = () => act(() => {
+    const flags = Object.fromEntries(providers.map((p) => [p.id, p.id === b.dataset.provider ? !p.enabled : p.enabled]));
+    return send("PUT", "/api/admin/providers", flags);
+  })));
 }
 
 // add books
@@ -472,7 +613,7 @@ document.querySelector("[data-toggle-theme]").onclick = toggleTheme;
 
 // router
 
-const TABS = { collections: "collections", collection: "collections", library: "library", search: "library", book: "library", series: "series", author: "authors", authors: "authors", stats: "stats", account: "account" };
+const TABS = { collections: "collections", collection: "collections", library: "library", search: "library", book: "library", series: "series", author: "authors", authors: "authors", stats: "stats", account: "account", admin: "admin" };
 
 function route() {
   const url = new URL(location.href);
@@ -495,6 +636,7 @@ function route() {
     case "collection": return parts[1] ? collection(parts[1], p) : missing();
     case "stats": return stats();
     case "account": return account();
+    case "admin": return admin();
     case "add": return add();
   }
   missing();
@@ -636,3 +778,5 @@ function collectionBox(b) {
     try { await api("PUT", `/api/collections/${enc(s.id)}`, { items }); s.items = items; collectionBox(b); } catch { toast("Could not update"); }
   }));
 }
+
+if (document.body.dataset.admin) document.querySelectorAll("[data-admin-only]").forEach((el) => (el.hidden = false));

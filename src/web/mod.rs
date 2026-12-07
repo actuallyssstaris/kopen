@@ -13,7 +13,6 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    auth::api_key,
     drop::authorised,
     kobo::{reviews, tags},
     library::{
@@ -36,15 +35,6 @@ pub fn create_web_router() -> Router<Arc<Mutex<LibraryState>>> {
         .route("/api/books/{id}/review", put(review))
         .route("/api/collections", get(collections).post(new_collection))
         .route("/api/collections/{id}", put(edit_collection).delete(drop_collection))
-        .route("/logout", axum::routing::post(logout))
-}
-
-async fn logout() -> Response {
-    (
-        [(header::SET_COOKIE, format!("{}=; Path=/; Max-Age=0", crate::drop::COOKIE))],
-        Redirect::to("/"),
-    )
-        .into_response()
 }
 
 async fn page(headers: HeaderMap) -> Response {
@@ -52,8 +42,9 @@ async fn page(headers: HeaderMap) -> Response {
         return Redirect::to("/").into_response();
     }
 
-    let key: String = api_key().chars().filter(|c| c.is_ascii_alphanumeric() || "-_.~".contains(*c)).collect();
-    Html(PAGE.replace("{{KEY}}", &key)).into_response()
+    let key: String = crate::accounts::token().chars().filter(|c| c.is_ascii_alphanumeric() || "-_.~".contains(*c)).collect();
+    let admin = crate::accounts::current().is_some_and(|w| w.admin);
+    Html(PAGE.replace("{{KEY}}", &key).replace("{{ADMIN}}", if admin { "1" } else { "" })).into_response()
 }
 
 async fn style() -> Response {

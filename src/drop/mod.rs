@@ -4,11 +4,10 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
-    time::Duration,
 };
 
 use axum::{
-    extract::{multipart::Field, DefaultBodyLimit, Form, Multipart, Query, State},
+    extract::{multipart::Field, DefaultBodyLimit, Multipart, Query, State},
     http::{header, HeaderMap, Uri},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
@@ -20,12 +19,10 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::{
-    auth::{api_key, public_base},
     library::models::{refresh, unique, LibraryState},
 };
 
 const PAGE: &str = include_str!("drop.html");
-const LOGIN: &str = include_str!("login.html");
 const STYLE_SHEET: &str = include_str!("oat.min.css");
 const PAGE_STYLE: &str = include_str!("page.css");
 const APP_JS: &str = include_str!("app.js");
@@ -34,19 +31,12 @@ const ICON_SMALL: &[u8] = include_bytes!("favicon-32.png");
 const ICON_TOUCH: &[u8] = include_bytes!("apple-touch-icon.png");
 
 const MAX_UPLOAD: usize = 512 * 1024 * 1024;
-pub(crate) const COOKIE: &str = "kobink";
-const COOKIE_AGE: u32 = 30 * 24 * 60 * 60;
-const LAZY_ANSWER: Duration = Duration::from_millis(400);
 const DEFAULT_JOBS: usize = 2;
 
 #[derive(Deserialize)]
 pub(crate) struct Status {
     pub(crate) status: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Credentials {
-    key: String,
+    pub(crate) step: Option<String>,
 }
 
 enum Kind {
@@ -66,7 +56,6 @@ pub fn kcc_available() -> bool {
 
 pub fn create_drop_router(prefix: &str) -> Router<Arc<Mutex<LibraryState>>> {
     Router::new()
-        .route("/", post(login))
         .route("/drop", get(drop_page))
         .route("/upload", post(upload))
         .route("/style.css", get(style))
@@ -90,32 +79,9 @@ async fn drop_page(headers: HeaderMap, Query(status): Query<Status>) -> Response
 
 async fn page(Query(status): Query<Status>) -> Html<String> {
     Html(render(
-        &format!("/{}/drop/upload", api_key()),
+        &format!("/{}/drop/upload", crate::accounts::token()),
         status.status.as_deref(),
     ))
-}
-
-async fn login(Form(credentials): Form<Credentials>) -> Response {
-    if !equal(credentials.key.trim(), api_key()) {
-        tokio::time::sleep(LAZY_ANSWER).await;
-        warn!("drop page: wrong key");
-
-        return Redirect::to("/?status=bad").into_response();
-    }
-
-    info!("drop page unlocked");
-
-    let cookie = format!(
-        "{COOKIE}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={COOKIE_AGE}{}",
-        session(),
-        if public_base().starts_with("https://") {
-            "; Secure"
-        } else {
-            ""
-        }
-    );
-
-    ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
 }
 
 async fn upload(
@@ -134,7 +100,7 @@ async fn page_upload(
     State(library): State<Arc<Mutex<LibraryState>>>,
     multipart: Multipart,
 ) -> Response {
-    receive(library, multipart, &format!("/{}/drop", api_key())).await
+    receive(library, multipart, &format!("/{}/drop", crate::accounts::token())).await
 }
 
 async fn receive(
@@ -349,12 +315,6 @@ fn redirect(back: &str, codes: &[&str]) -> Response {
     Redirect::to(&format!("{back}?status={}", codes.join(","))).into_response()
 }
 
-fn session() -> &'static str {
-    static SESSION: OnceLock<String> = OnceLock::new();
-
-    SESSION.get_or_init(|| format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()))
-}
-
 fn jobs() -> &'static Semaphore {
     static JOBS: OnceLock<Semaphore> = OnceLock::new();
 
@@ -369,27 +329,8 @@ fn jobs() -> &'static Semaphore {
     })
 }
 
-pub(crate) fn authorised(headers: &HeaderMap) -> bool {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.split_once('='))
-        .any(|(name, value)| name.trim() == COOKIE && equal(value.trim(), session()))
-}
-
-fn equal(left: &str, right: &str) -> bool {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-
-    if left.len() != right.len() {
-        return false;
-    }
-
-    left.iter()
-        .zip(right)
-        .fold(0u8, |difference, (a, b)| difference | (a ^ b))
-        == 0
+pub(crate) fn authorised(_headers: &HeaderMap) -> bool {
+    crate::accounts::current().is_some()
 }
 
 async fn style() -> Response {
@@ -640,11 +581,3 @@ fn render(action: &str, status: Option<&str>) -> String {
         .replace("{{NOTICE}}", &notices(status))
 }
 
-pub(crate) fn login_page(status: Option<&str>) -> String {
-    let notice = match status {
-        Some("bad") => "<p class=\"notice\">That key does not match.</p>",
-        _ => "",
-    };
-
-    LOGIN.replace("{{NOTICE}}", notice)
-}

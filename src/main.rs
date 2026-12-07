@@ -1,3 +1,4 @@
+mod accounts;
 mod auth;
 mod drop;
 mod kobo;

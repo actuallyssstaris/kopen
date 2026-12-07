@@ -30,6 +30,7 @@ static SYNC_CACHE: Mutex<Option<Cached>> = Mutex::new(None);
 const SYNCTOKEN_HEADER: &str = "x-kobo-synctoken";
 
 struct Cached {
+    who: String,
     version: u64,
     state: u64,
     json: Bytes,
@@ -71,7 +72,7 @@ async fn handle_state(
         return not_ours(method, uri, headers, Bytes::new(), StatusCode::NOT_FOUND).await;
     };
 
-    let states = tokio::task::spawn_blocking(move || progress::load(&library_path, &book_id))
+    let states = crate::accounts::blocking(move || progress::load(&library_path, &book_id))
         .await
         .ok()
         .flatten()
@@ -133,7 +134,7 @@ async fn handle_book_state(
     let log_chapter = chapter.clone();
     let log_span = span.clone();
     let wanted_id = book_id.clone();
-    let saved = tokio::task::spawn_blocking(move || {
+    let saved = crate::accounts::blocking(move || {
         progress::update(&library_path, &wanted_id, |stored| {
             let fallback = stored.clone().unwrap_or_default();
             let incoming = progress::Progress {
@@ -239,7 +240,7 @@ async fn handle_delete(
         }
     }
 
-    let _ = tokio::task::spawn_blocking(move || progress::remove(&library_path, &book_id)).await;
+    let _ = crate::accounts::blocking(move || progress::remove(&library_path, &book_id)).await;
 
     refresh(library).await;
     StatusCode::NO_CONTENT.into_response()
@@ -351,7 +352,7 @@ async fn handle_sync(
             if let Some(hit) = cached_sync(version, state, compressed) {
                 hit
             } else {
-                tokio::task::spawn_blocking(move || {
+                crate::accounts::blocking(move || {
                     sync_body(version, state, &books, &library_path, compressed)
                 })
                 .await
@@ -393,7 +394,7 @@ async fn sync_with_store(
     let mut events: Vec<serde_json::Value> = if ours_current {
         Vec::new()
     } else {
-        let (body, _) = tokio::task::spawn_blocking(move || {
+        let (body, _) = crate::accounts::blocking(move || {
             sync_body(version, state, &books, &library_path, false)
         })
         .await
@@ -490,7 +491,7 @@ fn cached_sync(version: u64, state: u64, compressed: bool) -> Option<(Bytes, boo
 
     let cached = cache
         .as_ref()
-        .filter(|cached| cached.version == version && cached.state == state)?;
+        .filter(|cached| cached.who == crate::accounts::space_key() && cached.version == version && cached.state == state)?;
 
     Some(if compressed {
         (cached.gzip.clone(), true)
@@ -528,6 +529,7 @@ fn sync_body(
     *SYNC_CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Cached {
+        who: crate::accounts::space_key(),
         version,
         state,
         json: json.clone(),

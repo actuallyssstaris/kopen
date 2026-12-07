@@ -19,7 +19,6 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::{
-    auth::api_key,
     drop::{authorised, Status},
     library::{
         epub::{decode, first_image, resolve},
@@ -69,6 +68,7 @@ struct CachedIndex {
 }
 
 struct ShelfPage {
+    who: String,
     library: u64,
     progress: u64,
     html: Bytes,
@@ -162,7 +162,7 @@ async fn home(headers: HeaderMap, Query(status): Query<Status>) -> Response {
         return Redirect::to("/store").into_response();
     }
 
-    Html(crate::drop::login_page(status.status.as_deref())).into_response()
+    crate::accounts::web::login_page(status.status.as_deref(), status.step.as_deref()).into_response()
 }
 
 async fn shelf(
@@ -171,7 +171,7 @@ async fn shelf(
     Query(status): Query<Status>,
 ) -> Response {
     if !authorised(&headers) {
-        return Html(crate::drop::login_page(status.status.as_deref())).into_response();
+        return crate::accounts::web::login_page(status.status.as_deref(), status.step.as_deref()).into_response();
     }
 
     let (library_path, books, library_version) = {
@@ -188,7 +188,7 @@ async fn shelf(
         return page.into_response(headers);
     }
 
-    let page = match tokio::task::spawn_blocking(move || {
+    let page = match crate::accounts::blocking(move || {
         build_shelf(&library_path, &books, library_version, generation)
     })
     .await
@@ -200,6 +200,7 @@ async fn shelf(
     *SHELF_PAGES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(ShelfPage {
+        who: crate::accounts::space_key(),
         library: page.library,
         progress: page.progress,
         html: page.html.clone(),
@@ -392,12 +393,12 @@ fn build_shelf(library_path: &str, books: &[Book], library_version: u64, generat
 
     let items = group_shelf(books, &states);
     let mut markup = String::new();
-    let key = api_key();
+    let key = crate::accounts::token();
 
     for item in &items {
         match item {
             ShelfItem::Book(book, state) => {
-                markup.push_str(&render_book_item(book, *state, key));
+                markup.push_str(&render_book_item(book, *state, &key));
                 markup.push('\n');
             }
             ShelfItem::Stack {
@@ -436,7 +437,7 @@ fn build_shelf(library_path: &str, books: &[Book], library_version: u64, generat
 
                 let mut nested = String::new();
                 for (book, state) in books {
-                    nested.push_str(&render_book_item(book, *state, key));
+                    nested.push_str(&render_book_item(book, *state, &key));
                 }
 
                 let series_esc = escape(series);
@@ -471,6 +472,7 @@ fn build_shelf(library_path: &str, books: &[Book], library_version: u64, generat
     );
     let gzip = Bytes::from(deflate(&html));
     ShelfPage {
+        who: crate::accounts::space_key(),
         library: library_version,
         progress: generation,
         html,
@@ -484,11 +486,12 @@ fn cached_shelf(library: u64, progress: u64) -> Option<ShelfPage> {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let page = cache.as_ref()?;
 
-    if page.library != library || page.progress != progress {
+    if page.who != crate::accounts::space_key() || page.library != library || page.progress != progress {
         return None;
     }
 
     Some(ShelfPage {
+        who: page.who.clone(),
         library: page.library,
         progress: page.progress,
         html: page.html.clone(),
@@ -590,7 +593,7 @@ async fn manifest(
     let path = book.path.clone();
     let fixed = book.fixed_layout;
     let version = version_of(&book);
-    let structure = match tokio::task::spawn_blocking(move || structure_for(&path, fixed)).await {
+    let structure = match crate::accounts::blocking(move || structure_for(&path, fixed)).await {
         Ok(Some(structure)) => structure,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -601,7 +604,7 @@ async fn manifest(
 
     let store = library_path.clone();
     let id = book_id.clone();
-    let view = tokio::task::spawn_blocking(move || View::from(progress::load(&store, &id)))
+    let view = crate::accounts::blocking(move || View::from(progress::load(&store, &id)))
         .await
         .unwrap_or_default();
 
@@ -648,7 +651,7 @@ async fn write_progress(
     }
 
     let wanted_id = book_id.clone();
-    let stored = tokio::task::spawn_blocking(move || {
+    let stored = crate::accounts::blocking(move || {
         let incoming = Progress {
             percent: view.percent.clamp(0.0, 100.0),
             chapter: view.chapter,
@@ -711,7 +714,7 @@ async fn resource(
     }
 
     let served = book.path.clone();
-    let opened = tokio::task::spawn_blocking(move || open_resource(&served, &wanted)).await;
+    let opened = crate::accounts::blocking(move || open_resource(&served, &wanted)).await;
 
     match opened {
         Ok(Some((bytes, mime))) => {

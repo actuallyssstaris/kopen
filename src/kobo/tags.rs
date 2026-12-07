@@ -2,6 +2,7 @@
 // kept in one JSON file and sent back to the device on sync.
 
 use std::{
+    collections::HashMap,
     fs,
     path::PathBuf,
     sync::{
@@ -29,29 +30,30 @@ pub struct Tag {
 }
 
 fn file() -> PathBuf {
-    let dir = std::env::var("DATA_DIR").unwrap_or_else(|_| "/app/data".to_string());
-    PathBuf::from(dir).join("collections.json")
+    crate::accounts::data_file("collections.json")
 }
 
-fn all() -> &'static Mutex<Vec<Tag>> {
-    static ALL: OnceLock<Mutex<Vec<Tag>>> = OnceLock::new();
+fn with<T>(work: impl FnOnce(&mut Vec<Tag>) -> T) -> T {
+    static ALL: OnceLock<Mutex<HashMap<String, Vec<Tag>>>> = OnceLock::new();
 
-    ALL.get_or_init(|| {
+    let mut all = ALL.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    let tags = all.entry(crate::accounts::space_key()).or_insert_with(|| {
         let tags: Vec<Tag> = fs::read(file())
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         let newest = tags.iter().map(|t| t.modified).max().unwrap_or(0);
-        GENERATION.store(newest, Ordering::Relaxed);
-        Mutex::new(tags)
-    })
+        GENERATION.fetch_max(newest, Ordering::Relaxed);
+        tags
+    });
+    work(tags)
 }
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Changes whenever a collection changes, so sync knows to resend them.
 pub fn generation() -> u64 {
-    let _ = all();
+    with(|_| ());
     GENERATION.load(Ordering::Relaxed)
 }
 
@@ -78,20 +80,21 @@ fn save(tags: &[Tag]) {
 }
 
 fn change<T>(edit: impl FnOnce(&mut Vec<Tag>, u64) -> T) -> T {
-    let mut tags = all().lock().unwrap_or_else(|p| p.into_inner());
-    let stamp = now().max(GENERATION.load(Ordering::Relaxed) + 1);
-    let out = edit(&mut tags, stamp);
-    GENERATION.store(stamp, Ordering::Relaxed);
-    save(&tags);
-    out
+    with(|tags| {
+        let stamp = now().max(GENERATION.load(Ordering::Relaxed) + 1);
+        let out = edit(tags, stamp);
+        GENERATION.store(stamp, Ordering::Relaxed);
+        save(tags);
+        out
+    })
 }
 
 pub fn list() -> Vec<Tag> {
-    all().lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|t| !t.deleted).cloned().collect()
+    with(|tags| tags.iter().filter(|t| !t.deleted).cloned().collect())
 }
 
 pub fn exists(id: &str) -> bool {
-    all().lock().unwrap_or_else(|p| p.into_inner()).iter().any(|t| t.id == id)
+    with(|tags| tags.iter().any(|t| t.id == id))
 }
 
 fn clean_name(name: &str) -> String {
@@ -189,8 +192,7 @@ fn date(ms: u64) -> String {
 
 /// Sync entries for every collection, deleted ones included.
 pub fn sync_events() -> Vec<Value> {
-    let tags = all().lock().unwrap_or_else(|p| p.into_inner());
-    tags.iter()
+    with(|tags| tags.iter()
         .map(|t| {
             if t.deleted {
                 return json!({ "DeletedTag": { "Tag": { "Id": t.id, "LastModified": date(t.modified) } } });
@@ -204,7 +206,7 @@ pub fn sync_events() -> Vec<Value> {
                 "Items": t.items.iter().map(|i| json!({ "RevisionId": i, "Type": "ProductRevisionTagItem" })).collect::<Vec<_>>(),
             } } })
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]

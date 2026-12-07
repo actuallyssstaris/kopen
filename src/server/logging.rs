@@ -7,13 +7,11 @@ use axum::{
 };
 use tracing::info;
 
-use crate::auth::api_key;
-
 const BODY_LIMIT: usize = 8192;
 const LOGGED_PATH: &str = "/kobo/v1/";
 
 fn scrub(path: &str) -> String {
-    path.replacen(&format!("/{}", api_key()), "/<key>", 1)
+    path.to_string()
 }
 
 pub async fn log_request_response(req: Request, next: Next) -> Response {

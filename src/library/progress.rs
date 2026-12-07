@@ -40,8 +40,15 @@ pub fn now() -> u64 {
         .unwrap_or_default()
 }
 
+pub fn users_dir(library_path: &str) -> PathBuf {
+    Path::new(library_path).join(DIR).join("users")
+}
+
 pub fn dir(library_path: &str) -> PathBuf {
-    Path::new(library_path).join(DIR)
+    match crate::accounts::space() {
+        Some(id) => users_dir(library_path).join(id),
+        None => Path::new(library_path).join(DIR),
+    }
 }
 
 pub fn load(library_path: &str, id: &str) -> Option<Progress> {
@@ -202,13 +209,14 @@ pub fn prune(library_path: &str, keep: &HashSet<String>) -> usize {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-    let Ok(entries) = fs::read_dir(dir(library_path)) else {
-        return 0;
-    };
+    let mut folders = vec![Path::new(library_path).join(DIR)];
+    if let Ok(users) = fs::read_dir(users_dir(library_path)) {
+        folders.extend(users.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+    }
 
     let mut removed = 0;
 
-    for entry in entries.flatten() {
+    for entry in folders.iter().filter_map(|f| fs::read_dir(f).ok()).flat_map(|e| e.flatten()) {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(id) = name.strip_suffix(".json") else {
             continue;

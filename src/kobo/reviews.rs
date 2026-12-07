@@ -26,24 +26,24 @@ pub struct Review {
 type Reviews = HashMap<String, Review>;
 
 fn file() -> PathBuf {
-    let dir = std::env::var("DATA_DIR").unwrap_or_else(|_| "/app/data".to_string());
-    PathBuf::from(dir).join("reviews.json")
+    crate::accounts::data_file("reviews.json")
 }
 
-fn all() -> &'static Mutex<Reviews> {
-    static ALL: OnceLock<Mutex<Reviews>> = OnceLock::new();
+fn with<T>(work: impl FnOnce(&mut Reviews) -> T) -> T {
+    static ALL: OnceLock<Mutex<HashMap<String, Reviews>>> = OnceLock::new();
 
-    ALL.get_or_init(|| {
-        let reviews = fs::read(file())
+    let mut all = ALL.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    let reviews = all.entry(crate::accounts::space_key()).or_insert_with(|| {
+        fs::read(file())
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        Mutex::new(reviews)
-    })
+            .unwrap_or_default()
+    });
+    work(reviews)
 }
 
 fn update(id: &str, change: impl FnOnce(&mut Review)) {
-    let mut reviews = all().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    with(|reviews| {
     let review = reviews.entry(id.to_string()).or_default();
     change(review);
     review.date = now();
@@ -61,6 +61,7 @@ fn update(id: &str, change: impl FnOnce(&mut Review)) {
         }
         Err(error) => warn!("cannot save reviews: {error}"),
     }
+    })
 }
 
 fn now() -> String {
@@ -94,8 +95,7 @@ pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
 }
 
 pub fn get(id: &str) -> Option<Review> {
-    let reviews = all().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    reviews.get(id).cloned()
+    with(|reviews| reviews.get(id).cloned())
 }
 
 pub fn rate(id: &str, rating: u8) {

@@ -1,12 +1,13 @@
 use axum::{
     http::{header, HeaderValue, StatusCode},
     middleware,
-    Router,
+    Router, ServiceExt,
 };
+use tower::Layer;
 
 mod logging;
 use crate::{
-    auth,
+    accounts,
     drop,
     kobo::{self, create_kobo_router},
     read, web,
@@ -42,15 +43,16 @@ pub async fn start_server() {
     spawn_library_refresh(Arc::clone(&arcref));
     spawn_retention(library_path.clone(), covers_path);
 
-    let api_key = auth::api_key();
+    let inner = accounts::INNER;
     let app = Router::<Arc<Mutex<LibraryState>>>::new()
         .nest(
-            &format!("/{api_key}/kobo/v1"),
+            &format!("{inner}/kobo/v1"),
             create_kobo_router().layer(CompressionLayer::new()),
         )
-        .nest(&format!("/{api_key}/download"), create_download_router())
-        .merge(kobo::covers::create_cover_router(&format!("/{api_key}/covers")))
-        .merge(drop::create_drop_router(&format!("/{api_key}")))
+        .nest(&format!("{inner}/download"), create_download_router())
+        .merge(kobo::covers::create_cover_router(&format!("{inner}/covers")))
+        .merge(drop::create_drop_router(inner))
+        .merge(accounts::web::router())
         .merge(read::create_read_router().layer(CompressionLayer::new()))
         .merge(web::create_web_router().layer(CompressionLayer::new()))
         .fallback(not_found)
@@ -72,7 +74,12 @@ pub async fn start_server() {
     spawn_scan(Arc::clone(&arcref));
     spawn_kcc_check();
 
-    if let Err(error) = axum::serve(listener, app)
+    if let Err(error) = axum::serve(
+        listener,
+        ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<SocketAddr>(
+            middleware::from_fn(accounts::gate).layer(app),
+        ),
+    )
         .with_graceful_shutdown(shutdown())
         .await
     {

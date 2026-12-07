@@ -279,3 +279,13 @@ textarea { min-height: 140px; resize: vertical; }
 .new-collection { display: flex; gap: 10px; max-width: 520px; margin-bottom: 28px; }
 .in-collections { margin-top: 40px; }
 .in-collections .chip { margin: 0 6px 8px 0; }
+
+.line { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+.line:first-of-type { border-top: 0; }
+.line code { word-break: break-all; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.actions .btn { height: 36px; padding: 0 14px; font-size: 14px; }
+.or { display: flex; align-items: center; gap: 12px; margin: 20px 0; color: var(--muted, #888); font-size: 13px; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.gate-form .btn.block + .btn.block { margin-top: 10px; }
+@media (max-width: 640px) { .line { flex-direction: column; align-items: flex-start; } .actions { justify-content: flex-start; } }

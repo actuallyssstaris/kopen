@@ -6,8 +6,7 @@ rust-version = "1.99"
 
 [profile.release]
 opt-level = "z"
-lto = "fat"
-codegen-units = 1
+lto = "thin"
 strip = true
 
 [dependencies]
@@ -28,3 +27,15 @@ flate2 = "1"
 epub = "2.1.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
+sha2 = "0.10"
+sha1 = "0.10"
+hmac = "0.12"
+tower = { version = "0.5", default-features = false }
+
+# Fast build for the CI smoke test.
+[profile.ci]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 16

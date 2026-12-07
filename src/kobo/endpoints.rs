@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::{
-    auth::{api_key, public_base},
+    auth::public_base,
     library::models::LibraryState,
 };
 
@@ -103,20 +103,28 @@ async fn handle_store_initialization(headers: HeaderMap) -> Response {
     (headers, root.to_string()).into_response()
 }
 
-fn initialization() -> &'static str {
+// Built once with a placeholder; each user gets their own token in the URLs.
+fn initialization() -> String {
     static INITIALIZED: OnceLock<String> = OnceLock::new();
 
-    INITIALIZED.get_or_init(|| {
-        let mut root: Value =
-            serde_json::from_str(INITIALIZATION_DATA).unwrap_or(Value::Null);
-        patch(&mut root);
-        root.to_string()
-    })
+    INITIALIZED
+        .get_or_init(|| {
+            let mut root: Value =
+                serde_json::from_str(INITIALIZATION_DATA).unwrap_or(Value::Null);
+            patch_with(&mut root, TOKEN_SLOT);
+            root.to_string()
+        })
+        .replace(TOKEN_SLOT, &crate::accounts::token())
 }
 
+const TOKEN_SLOT: &str = "__kopen_token__";
+
 fn patch(root: &mut Value) {
+    patch_with(root, &crate::accounts::token());
+}
+
+fn patch_with(root: &mut Value, key: &str) {
     let base = public_base();
-    let key = api_key();
 
     if let Some(resources) = root.get_mut("Resources").and_then(Value::as_object_mut) {
         resources.insert("image_host".to_string(), Value::String(base.to_string()));

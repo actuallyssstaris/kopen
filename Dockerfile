@@ -5,8 +5,12 @@ RUN apk add --no-cache build-base \
 
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+# Dependencies get their own layer, so code changes skip rebuilding them.
+RUN mkdir src && echo "fn main() {}" > src/main.rs \
+    && cargo build --release --locked \
+    && rm -rf src target/release/deps/kobink-* target/release/kobink*
 COPY src ./src
-RUN cargo build --release --locked
+RUN touch src/main.rs && cargo build --release --locked
 
 FROM python:3.15-slim-bookworm@sha256:96599df822d0e1c6bb700014a05c7f3c8cabc6e0f7ff3c4f9f69cee033b4b5d9 AS conversion
 

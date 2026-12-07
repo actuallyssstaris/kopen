@@ -9,7 +9,7 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use crate::{
-    auth::{api_key, public_base},
+    auth::public_base,
     kobo::library::models::DownloadUrl,
 };
 
@@ -88,7 +88,7 @@ impl Book {
             Url: format!(
                 "{}/{}/download/{book_id}/{book_format}/{filename}",
                 public_base(),
-                api_key(),
+                crate::accounts::token(),
                 book_id = self.id,
                 book_format = format,
                 filename = self.filename().replace(" ", "_")

@@ -129,7 +129,7 @@ static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 
 /// Bumps whenever a book turns private or public, so syncs and caches notice.
 pub fn generation() -> u64 {
-    GENERATION.load(std::sync::atomic::Ordering::Relaxed)
+    GENERATION.load(std::sync::atomic::Ordering::Relaxed) ^ super::lending::generation().rotate_left(16)
 }
 
 /// The books the current person may see. Cheap when nothing is private.
@@ -139,6 +139,7 @@ pub fn filter(books: &std::sync::Arc<Vec<super::models::Book>>) -> std::sync::Ar
     let hidden = |b: &super::models::Book| {
         map.get(&key(&b.path))
             .is_some_and(|o| o.private && me.as_deref() != Some(o.user.as_str()))
+            || super::lending::hidden(&b.id)
     };
     if !books.iter().any(hidden) {
         return std::sync::Arc::clone(books);

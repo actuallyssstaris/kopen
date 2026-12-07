@@ -149,6 +149,7 @@ async fn export(State(library): State<Arc<Mutex<LibraryState>>>) -> Response {
         "reading": reading,
         "collections": collections,
         "wishlist": super::wishlist::of(&me.id),
+        "lending": super::lending::of(&me.id),
     });
     (
         [(

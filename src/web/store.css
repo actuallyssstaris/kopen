@@ -312,3 +312,11 @@ textarea { min-height: 140px; resize: vertical; }
 .inside .hit img { width: 40px; height: 60px; object-fit: cover; border-radius: 3px; flex: none; }
 .inside .snip { font-size: 14px; line-height: 1.5; opacity: .85; }
 .inside mark { background: #fde68a; color: #111; border-radius: 2px; padding: 0 1px; }
+
+/* openDrive */
+.lend-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.lend-form > input, .lend-form > select { flex: 1 1 140px; min-width: 0; }
+.lend-form input[type=number] { flex: 0 1 90px; }
+.lend-stack { display: grid; gap: 8px; margin-top: 12px; }
+.lend-stack .lend-form { margin-top: 0; }
+.muted.small { font-size: 13px; margin-top: 10px; }

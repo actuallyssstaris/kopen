@@ -42,6 +42,7 @@ pub async fn start_server() {
 
     spawn_library_refresh(Arc::clone(&arcref));
     spawn_retention(library_path.clone(), covers_path);
+    crate::library::lending::spawn_sweeper();
 
     let inner = accounts::INNER;
     let app = Router::<Arc<Mutex<LibraryState>>>::new()
@@ -62,6 +63,7 @@ pub async fn start_server() {
         .merge(crate::library::backup::router())
         .merge(crate::library::fulltext::router())
         .merge(crate::library::wishlist::router())
+        .merge(crate::library::lending::router())
         .fallback(not_found)
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(logging::log_request_response))

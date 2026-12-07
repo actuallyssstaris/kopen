@@ -119,7 +119,7 @@ impl LibraryState {
         self.books
             .iter()
             .find(|book| book.id == id)
-            .filter(|book| super::owners::visible(&book.path))
+            .filter(|book| super::owners::visible(&book.path) && !super::lending::hidden(&book.id))
     }
 }
 

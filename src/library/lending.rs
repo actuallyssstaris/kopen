@@ -374,10 +374,10 @@ fn check_library(form: LibraryForm, id: String) -> Result<Library, Response> {
     if name.is_empty() {
         return Err(bad("Give the library a name."));
     }
-    if !["kopen", "overdrive", "opds", "web"].contains(&form.kind.as_str()) {
+    if !["kopen", "overdrive", "opds", "web", "archive"].contains(&form.kind.as_str()) {
         return Err(bad("Unknown kind of library."));
     }
-    let url = form.url.trim().to_string();
+    let url = if form.kind == "archive" && form.url.trim().is_empty() { "https://archive.org".to_string() } else { form.url.trim().to_string() };
     if form.kind != "kopen" && !url.starts_with("https://") && !url.starts_with("http://") {
         return Err(bad("Give the library's web address."));
     }

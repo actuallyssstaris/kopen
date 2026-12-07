@@ -39,6 +39,8 @@ pub fn router() -> Router<Lib> {
         .route("/api/lending/opds", get(browse))
         .route("/api/lending/opds/get", post(fetch_book))
         .route("/api/lending/overdrive", get(overdrive))
+        .route("/api/lending/archive", get(archive_search))
+        .route("/api/lending/archive/get", post(archive_get))
 }
 
 fn bad(code: StatusCode, text: &str) -> Response {
@@ -74,7 +76,7 @@ async fn get_public(url: &Url, limit: usize) -> Result<(String, Vec<u8>, Url), S
         let client = reqwest::Client::builder()
             .resolve(&host, addr)
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(60))
+            .timeout(Duration::from_secs(if limit > MAX_FEED { 900 } else { 60 }))
             .user_agent("kOpen")
             .build()
             .map_err(|_| "Client error.")?;
@@ -416,6 +418,113 @@ async fn partner_search(lib: &lending::Library, q: &str) -> Option<Vec<Value>> {
             "link": format!("{site}/media/{}", p["crossRefId"].as_i64().map(|n| n.to_string()).unwrap_or_default()),
         })).collect(),
     )
+}
+
+// Internet Archive. Public-domain texts with an EPUB or PDF download come
+// straight into kOpen; books it only lends open on archive.org.
+
+#[derive(Deserialize)]
+struct ArchiveQuery {
+    library: String,
+    q: String,
+    #[serde(default)]
+    page: u32,
+}
+
+fn archive_lib(id: &str) -> bool {
+    library(id).is_some_and(|l| l.kind == "archive")
+}
+
+fn ia_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 100 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+async fn archive_search(Query(q): Query<ArchiveQuery>) -> Response {
+    if accounts::current().is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if !archive_lib(&q.library) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let words = q.q.trim();
+    if words.is_empty() {
+        return bad(StatusCode::BAD_REQUEST, "Search for something.");
+    }
+    let query = format!("({words}) AND mediatype:texts");
+    let Ok(url) = Url::parse_with_params("https://archive.org/advancedsearch.php", &[
+        ("q", query.as_str()), ("fl[]", "identifier"), ("fl[]", "title"), ("fl[]", "creator"),
+        ("fl[]", "collection"), ("fl[]", "year"), ("rows", "30"), ("page", &(q.page.max(1)).to_string()),
+        ("output", "json"), ("sort[]", "downloads desc"),
+    ]) else {
+        return bad(StatusCode::BAD_REQUEST, "Bad search.");
+    };
+    let (_, body, _) = match get_public(&url, MAX_FEED).await {
+        Ok(r) => r,
+        Err(e) => return bad(StatusCode::BAD_GATEWAY, &e),
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&body) else {
+        return bad(StatusCode::BAD_GATEWAY, "The Archive sent something unreadable.");
+    };
+    let text = |x: &Value| match x {
+        Value::Array(a) => a.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>().join(", "),
+        x => x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string().trim_matches('"').to_string()),
+    };
+    let items: Vec<_> = v["response"]["docs"].as_array().into_iter().flatten().filter_map(|d| {
+        let id = d["identifier"].as_str()?;
+        let lent = match &d["collection"] {
+            Value::Array(a) => a.iter().any(|c| matches!(c.as_str(), Some("inlibrary" | "printdisabled" | "lendinglibrary"))),
+            c => matches!(c.as_str(), Some("inlibrary" | "printdisabled" | "lendinglibrary")),
+        };
+        Some(json!({
+            "id": id, "title": text(&d["title"]), "author": text(&d["creator"]),
+            "year": if d["year"].is_null() { String::new() } else { text(&d["year"]) },
+            "cover": format!("https://archive.org/services/img/{id}"),
+            "link": format!("https://archive.org/details/{id}"),
+            "free": !lent,
+        }))
+    }).collect();
+    Json(json!({ "items": items, "total": v["response"]["numFound"] })).into_response()
+}
+
+#[derive(Deserialize)]
+struct ArchiveGet {
+    library: String,
+    id: String,
+}
+
+/// Download a free EPUB (or PDF) of an Archive item into kOpen.
+async fn archive_get(State(state): State<Lib>, Json(form): Json<ArchiveGet>) -> Response {
+    if accounts::current().is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if !archive_lib(&form.library) || !ia_id(&form.id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(meta_url) = Url::parse(&format!("https://archive.org/metadata/{}", form.id)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let meta: Value = match get_public(&meta_url, MAX_FEED).await {
+        Ok((_, b, _)) => serde_json::from_slice(&b).unwrap_or_default(),
+        Err(e) => return bad(StatusCode::BAD_GATEWAY, &e),
+    };
+    let files = meta["files"].as_array().cloned().unwrap_or_default();
+    let restricted = |f: &Value| f["private"] == "true" || f["name"].as_str().is_some_and(|n| n.ends_with("_lcp.epub") || n.contains("_encrypted"));
+    let pick = |ext: &str| files.iter().filter(|f| !restricted(f)).find_map(|f| f["name"].as_str().filter(|n| n.to_lowercase().ends_with(ext)).map(str::to_string));
+    let Some(name) = pick(".epub").or_else(|| pick(".pdf")) else {
+        return bad(StatusCode::BAD_REQUEST, "No free EPUB or PDF for this one. It may be lend-only: open it on archive.org.");
+    };
+    let Ok(url) = Url::parse(&format!("https://archive.org/download/{}/{}", form.id, urlencode(&name).replace("%2F", "/"))) else {
+        return bad(StatusCode::BAD_REQUEST, "Bad file name.");
+    };
+    let (_, body, _) = match get_public(&url, MAX_BOOK).await {
+        Ok(r) => r,
+        Err(e) => return bad(StatusCode::BAD_GATEWAY, &e),
+    };
+    let title = meta["metadata"]["title"].as_str().unwrap_or(&form.id).chars().take(100).collect::<String>();
+    let ext = if name.to_lowercase().ends_with(".pdf") { "pdf" } else { "epub" };
+    let code = crate::drop::add_file(state, body, &format!("{title}.{ext}")).await;
+    accounts::events::audit("archive.org download", &form.id);
+    Json(json!({ "status": code })).into_response()
 }
 
 #[cfg(test)]

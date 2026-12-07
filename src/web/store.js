@@ -934,7 +934,7 @@ async function wishlist() {
 
 // openDrive: libraries, cards, loans, holds
 
-const KINDS = { kopen: "On this server", overdrive: "OverDrive / Libby", opds: "OPDS catalog", web: "Website" };
+const KINDS = { kopen: "On this server", overdrive: "OverDrive / Libby", opds: "OPDS catalog", archive: "Internet Archive", web: "Website" };
 
 async function borrowPage() {
   title("openDrive");
@@ -997,6 +997,7 @@ function openCard(card, redraw) {
   if (card.kind === "kopen") return browse(card, redraw);
   if (card.kind === "opds") return opds(card);
   if (card.kind === "overdrive") return odSearch(card);
+  if (card.kind === "archive") return iaSearch(card);
 }
 
 async function opds(card, url, q) {
@@ -1038,6 +1039,31 @@ function odSearch(card) {
     out.innerHTML = r.items.length ? r.items.map((x) => `<div class="line found">${x.cover ? `<img src="${esc(x.cover)}" alt="" referrerpolicy="no-referrer">` : ""}<span><b>${esc(x.title)}</b><br><em class="muted">${esc(x.author)}</em></span><span class="actions"><a class="btn" href="${esc(x.link)}" target="_blank" rel="noopener">Borrow at library</a></span></div>`).join("") : `<p class="muted">Nothing found. <a href="${esc(r.link)}" target="_blank" rel="noopener">Search on their site</a></p>`;
   };
   shelf.scrollIntoView({ behavior: "smooth" });
+}
+
+function iaSearch(card) {
+  const shelf = app.querySelector("[data-catalog]");
+  shelf.innerHTML = `<section class="panel"><h2>${esc(card.name)}</h2><form class="lend-form" data-q><input name="q" placeholder="Search the Internet Archive" required><label class="muted small"><input type="checkbox" name="free" checked> Free downloads only</label><button class="btn primary">Search</button></form><div data-ia></div><p class="muted small">Public-domain books come straight to kOpen. Books the Archive only lends open on archive.org.</p></section>`;
+  const form = shelf.querySelector("[data-q]");
+  const out = shelf.querySelector("[data-ia]");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    out.innerHTML = `<p class="muted">Searching…</p>`;
+    let r;
+    try { r = await send("GET", `/api/lending/archive?library=${enc(card.library)}&q=${enc(form.elements.q.value)}`); } catch (err) { out.innerHTML = `<p class="muted">${esc(err.message || "Failed")}</p>`; return; }
+    const items = form.elements.free.checked ? r.items.filter((x) => x.free) : r.items;
+    out.innerHTML = items.length ? items.map((x) => `<div class="line found"><img src="${esc(x.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span><b>${esc(x.title)}</b><br><em class="muted">${esc(x.author)}${x.year ? " · " + esc(x.year) : ""}</em></span><span class="actions">${x.free ? `<button class="btn primary" data-ia-get="${esc(x.id)}">Add free</button>` : ""}<a class="btn" href="${esc(x.link)}" target="_blank" rel="noopener">${x.free ? "View" : "Borrow on archive.org"}</a></span></div>`).join("") : `<p class="muted">Nothing found.</p>`;
+    out.querySelectorAll("[data-ia-get]").forEach((b) => (b.onclick = async () => {
+      b.disabled = true; b.textContent = "Adding…";
+      try {
+        const res = await send("POST", "/api/lending/archive/get", { library: card.library, id: b.dataset.iaGet });
+        const ok = res.status === "ok" || res.status === "converted";
+        toast({ queued: "Sent for review", quota: "Not enough space left", forbidden: "You can't add books" }[res.status] ?? (ok ? "Added. Sync your Kobo." : "Could not add"));
+        b.textContent = ok ? "Added" : "Add free"; b.disabled = ok;
+      } catch (err) { toast(err.message || "Failed"); b.disabled = false; b.textContent = "Add free"; }
+    }));
+  };
+  form.elements.q.focus();
 }
 
 async function staffView(el) {

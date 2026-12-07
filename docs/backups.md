@@ -1,4 +1,12 @@
+<div align="center">
+
+<img src="logo.png" width="96">
+
 # Backups
+
+</div>
+
+---
 
 **Admin → Download backup** gives a zip of everything kOpen keeps:
 accounts, settings, loans, collections, reviews and reading progress.

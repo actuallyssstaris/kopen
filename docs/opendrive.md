@@ -1,4 +1,12 @@
+<div align="center">
+
+<img src="logo.png" width="96">
+
 # openDrive
+
+</div>
+
+---
 
 Borrow books through kOpen. Open the **openDrive** tab in the kOpen Store.
 

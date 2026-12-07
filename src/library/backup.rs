@@ -78,7 +78,7 @@ async fn backup(State(library): State<Arc<Mutex<LibraryState>>>) -> Response {
         zip.write_all(
             b"kOpen backup. Books are not included: back up the library folder on its own.\n\
               To restore: stop kOpen, copy data/ into DATA_DIR and progress/ into\n\
-              <library>/.kobink-progress, then start kOpen again.\n",
+              <library>/.kopen-progress, then start kOpen again.\n",
         )?;
         Ok(zip.finish()?.into_inner())
     })

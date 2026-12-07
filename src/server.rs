@@ -38,6 +38,7 @@ pub async fn start_server() {
 
     let arcref = Arc::new(Mutex::new(LibraryState::empty(&library_path)));
 
+    crate::library::health::migrate(&library_path);
     crate::library::progress::init(&library_path);
 
     spawn_library_refresh(Arc::clone(&arcref));
@@ -65,7 +66,9 @@ pub async fn start_server() {
         .merge(crate::library::wishlist::router())
         .merge(crate::library::lending::router())
         .merge(crate::library::catalogs::router())
+        .merge(crate::library::health::router())
         .fallback(not_found)
+        .layer(middleware::from_fn(accounts::limits::limit))
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(logging::log_request_response))
         .with_state(Arc::clone(&arcref));

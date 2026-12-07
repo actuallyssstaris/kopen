@@ -134,7 +134,7 @@ struct Feed {
 }
 
 fn abs(base: &Url, href: &str) -> String {
-    base.join(href).map(|u| u.to_string()).unwrap_or_default()
+    base.join(href).ok().filter(|u| matches!(u.scheme(), "https" | "http") || u.scheme() == "data" && href.starts_with("data:image/")).map(|u| u.to_string()).unwrap_or_default()
 }
 
 fn usable(kind: &str) -> bool {

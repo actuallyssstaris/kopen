@@ -2,6 +2,7 @@
 // a password, optional 2FA and optional linked sign-ins.
 
 pub mod events;
+pub mod limits;
 pub mod mail;
 pub mod reset;
 pub mod oauth;

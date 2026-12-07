@@ -13,7 +13,7 @@ use crate::{
     kobo::library::models::DownloadUrl,
 };
 
-pub const TRASH: &str = ".kobink-trash";
+pub const TRASH: &str = ".kopen-trash";
 const SYNCED: &str = "epub";
 const UNSYNCED: [&str; 3] = ["cbz", "cbr", "pdf"];
 

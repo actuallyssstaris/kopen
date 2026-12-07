@@ -8,7 +8,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-pub const DIR: &str = ".kobink-progress";
+pub const DIR: &str = ".kopen-progress";
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 struct Snapshot {

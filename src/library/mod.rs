@@ -10,5 +10,6 @@ pub mod retention;
 pub mod wishlist;
 pub mod lending;
 pub mod catalogs;
+pub mod health;
 
 pub use endpoints::create_download_router;

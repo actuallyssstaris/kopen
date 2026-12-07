@@ -84,6 +84,8 @@ pub struct Book {
     pub invites: Vec<Invite>,
     #[serde(default)]
     pub providers: Providers,
+    #[serde(default)]
+    pub uploads: UploadPolicy,
 }
 
 /// Who a request belongs to. Set by `gate` for the whole request.
@@ -265,6 +267,38 @@ pub fn token() -> String {
 /// Folder name for per-user data, `None` for the legacy admin.
 pub fn space() -> Option<String> {
     current().filter(|w| !w.legacy).map(|w| w.id)
+}
+
+/// Who may add books.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum UploadPolicy {
+    #[default]
+    Admins,
+    /// Members upload; an admin approves.
+    Review,
+    /// Anyone signed in adds straight to the library.
+    Everyone,
+}
+
+pub enum Upload {
+    /// Straight into the library.
+    Direct,
+    /// Into the review queue.
+    Queued,
+}
+
+/// What happens to a book this person uploads, if they may at all.
+pub fn upload_mode() -> Option<Upload> {
+    let who = current()?;
+    if who.admin {
+        return Some(Upload::Direct);
+    }
+    match lock().uploads {
+        UploadPolicy::Admins => None,
+        UploadPolicy::Review => Some(Upload::Queued),
+        UploadPolicy::Everyone => Some(Upload::Direct),
+    }
 }
 
 /// Per-user data file, like `reviews.json`. The legacy admin keeps the old place.

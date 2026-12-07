@@ -197,7 +197,7 @@ details.fold[open] summary::after { content: "–"; }
 .panel h2 { margin-bottom: 6px; }
 .panel p { margin: 6px 0 16px; }
 .field { display: grid; gap: 6px; margin: 18px 0; font-size: 14px; font-weight: 600; }
-input:not([type=file]):not([type=search]), textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+input:not([type=file]):not([type=search]):not([type=radio]):not([type=checkbox]), textarea { width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 input:focus, textarea:focus { outline: none; border-color: var(--ink); }
 textarea { min-height: 140px; resize: vertical; }
 .review form { display: grid; gap: 12px; max-width: 640px; }
@@ -289,3 +289,6 @@ textarea { min-height: 140px; resize: vertical; }
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .gate-form .btn.block + .btn.block { margin-top: 10px; }
 @media (max-width: 640px) { .line { flex-direction: column; align-items: flex-start; } .actions { justify-content: flex-start; } }
+.radio { display: flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 8px 0; font-weight: 500; cursor: pointer; }
+.radio input { width: 18px; height: 18px; flex: none; margin: 0; padding: 0; accent-color: var(--red); }
+.panel h2.sub { margin-top: 20px; font-size: 18px; }

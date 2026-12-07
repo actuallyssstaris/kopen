@@ -1,4 +1,5 @@
 mod kcc;
+pub mod pending;
 
 use std::{
     io,
@@ -108,7 +109,20 @@ async fn receive(
     mut multipart: Multipart,
     back: &str,
 ) -> Response {
-    let library_path = {
+    let queued = match crate::accounts::upload_mode() {
+        Some(crate::accounts::Upload::Direct) => false,
+        Some(crate::accounts::Upload::Queued) => true,
+        None => return redirect(back, &["forbidden"]),
+    };
+
+    let library_path = if queued {
+        let dir = pending::folder_for_me();
+        if let Err(error) = tokio::fs::create_dir_all(&dir).await {
+            warn!("cannot create {}: {error}", dir.display());
+            return redirect(back, &["write"]);
+        }
+        dir.to_string_lossy().into_owned()
+    } else {
         let library = library
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -187,7 +201,16 @@ async fn receive(
     }
 
     drop(work);
-    refresh(library).await;
+
+    if queued {
+        for code in codes.iter_mut() {
+            if matches!(*code, "ok" | "converted") {
+                *code = "queued";
+            }
+        }
+    } else {
+        refresh(library).await;
+    }
     redirect(back, &codes)
 }
 
@@ -283,7 +306,7 @@ async fn convert(
     }
 }
 
-async fn atomic_copy(src: &Path, target: &Path) -> std::io::Result<u64> {
+pub(crate) async fn atomic_copy(src: &Path, target: &Path) -> std::io::Result<u64> {
     let part = target.with_extension(format!("{}.part", Uuid::new_v4().simple()));
     let bytes = match tokio::fs::copy(src, &part).await {
         Ok(bytes) => bytes,
@@ -420,7 +443,7 @@ impl Drop for WorkDir {
     }
 }
 
-fn safe_name(name: &str) -> Option<String> {
+pub(crate) fn safe_name(name: &str) -> Option<String> {
     if name.contains('/') || name.contains('\\') || name.starts_with('.') {
         return None;
     }
@@ -539,6 +562,8 @@ fn controls() -> String {
 
 fn message(code: &str) -> Option<(&'static str, &'static str)> {
     match code {
+        "queued" => Some(("ok", "Sent for review. It joins the library once an admin approves it.")),
+        "forbidden" => Some(("error", "You cannot add books on this server. Ask an admin.")),
         "ok" => Some(("ok", "Book added. It appears on the reader after the next sync.")),
         "converted" => Some((
             "ok",

@@ -508,8 +508,8 @@ function totpBox(me) {
 
 async function admin() {
   title("Admin");
-  let users, invites, providers;
-  try { [users, invites, providers] = await Promise.all([send("GET", "/api/admin/users"), send("GET", "/api/admin/invites"), send("GET", "/api/admin/providers")]); }
+  let users, invites, providers, settings, pending;
+  try { [users, invites, providers, settings, pending] = await Promise.all([send("GET", "/api/admin/users"), send("GET", "/api/admin/invites"), send("GET", "/api/admin/providers"), send("GET", "/api/admin/settings"), send("GET", "/api/admin/pending")]); }
   catch { app.innerHTML = `<p class="muted">Admins only.</p>`; return; }
 
   app.innerHTML = `
@@ -523,6 +523,10 @@ async function admin() {
           <button class="btn" data-del="${esc(u.id)}" data-name="${esc(u.username)}">Delete</button>
         </span></div>`).join("")}
     </section>
+    <section class="panel"><h2>Adding books</h2><p class="muted">Who may upload to the shared library.</p>
+      ${[["admins", "Admins only"], ["review", "Everyone, an admin approves each book"], ["everyone", "Everyone, straight to the library"]].map(([v, l]) => `<label class="radio"><input type="radio" name="uploads" value="${v}"${settings.uploads === v ? " checked" : ""}> ${l}</label>`).join("")}
+      ${pending.length ? `<h2 class="sub">Waiting for review</h2>` + pending.map((p) => `<div class="line"><span><b>${esc(p.file)}</b><br><em class="muted">from ${esc(p.username)} · ${size(p.size)} · ${when(p.added)}</em></span><span class="actions"><button class="btn primary" data-approve="${esc(p.user)}/${enc(p.file)}">Add to library</button><button class="btn" data-reject="${esc(p.user)}/${enc(p.file)}">Turn down</button></span></div>`).join("") : ""}
+    </section>
     <section class="panel"><h2>Invites</h2><p class="muted">Links work once and expire after 7 days.</p>
       ${invites.map((i) => `<div class="line"><span><code>${esc(i.url)}</code><br><em class="muted">${i.role} · expires ${when(i.expires)}</em></span><span class="actions"><button class="btn" data-copy-url="${esc(i.url)}">Copy</button><button class="btn" data-revoke="${esc(i.code)}">Revoke</button></span></div>`).join("")}
       <p><button class="btn primary" data-invite="member">New invite</button> <button class="btn" data-invite="admin">New admin invite</button></p>
@@ -533,6 +537,9 @@ async function admin() {
     </section>`;
 
   const act = async (fn) => { try { await fn(); admin(); } catch (e) { toast(e.message); } };
+  app.querySelectorAll("input[name=uploads]").forEach((r) => (r.onchange = () => act(() => send("PUT", "/api/admin/settings", { uploads: r.value }))));
+  app.querySelectorAll("[data-approve]").forEach((b) => (b.onclick = () => act(() => send("POST", `/api/admin/pending/${b.dataset.approve}/approve`))));
+  app.querySelectorAll("[data-reject]").forEach((b) => (b.onclick = () => { if (confirm("Turn this book down? The file is deleted.")) act(() => send("DELETE", `/api/admin/pending/${b.dataset.reject}`)); }));
   app.querySelectorAll("[data-role]").forEach((b) => (b.onclick = () => act(() => send("PUT", `/api/admin/users/${enc(b.dataset.role)}`, { role: b.dataset.to }))));
   app.querySelectorAll("[data-toggle]").forEach((b) => (b.onclick = () => act(() => send("PUT", `/api/admin/users/${enc(b.dataset.toggle)}`, { disabled: Boolean(b.dataset.to) }))));
   app.querySelectorAll("[data-reset]").forEach((b) => (b.onclick = () => {
@@ -556,16 +563,22 @@ async function admin() {
 
 // add books
 
-function add() {
+async function add() {
   title("Add books");
+  const up = await send("GET", "/api/uploads").catch(() => ({ can_upload: false, pending: [] }));
+  if (!up.can_upload) {
+    app.innerHTML = `<div class="page-head"><h1>Add books</h1></div><p class="muted">Only admins add books on this server.</p>`;
+    return;
+  }
+  const waiting = up.pending.length ? `<section class="panel"><h2>Waiting for review</h2>${up.pending.map((p) => `<div class="line"><span>${esc(p.file)}</span><em class="muted">${size(p.size)}</em></div>`).join("")}</section>` : "";
   app.innerHTML = `
-    <div class="page-head"><h1>Add books</h1></div>
+    <div class="page-head"><h1>Add books</h1>${up.reviewed ? `<p class="muted">An admin checks each book before it joins the library.</p>` : ""}</div>
     <label class="dropzone" data-drop>
       <input type="file" accept=".epub,.kepub,.cbz,.pdf" multiple>
       <b>Drop books here</b>
       <span class="muted">or click to choose · EPUB, CBZ, PDF</span>
     </label>
-    <ul class="uploads"></ul>`;
+    <ul class="uploads"></ul>${waiting}`;
 
   const zone = app.querySelector("[data-drop]");
   const input = zone.querySelector("input");
@@ -780,3 +793,4 @@ function collectionBox(b) {
 }
 
 if (document.body.dataset.admin) document.querySelectorAll("[data-admin-only]").forEach((el) => (el.hidden = false));
+send("GET", "/api/uploads").then((u) => { if (!u.can_upload) document.querySelector(".btn.add").hidden = true; }).catch(() => {});

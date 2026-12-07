@@ -194,10 +194,20 @@ async fn receive(
         return redirect(back, &["empty"]);
     }
 
+    if let Some(limit) = crate::library::owners::quota() {
+        let me = crate::accounts::current().map(|w| w.id).unwrap_or_default();
+        let waiting = folder_size(&pending::folder_for_me());
+        let incoming: u64 = parts.iter().map(|p| p.size).sum();
+        if crate::library::owners::used_by(&me) + waiting + incoming > limit {
+            return redirect(back, &["quota"]);
+        }
+    }
+
+    let owner = (!queued).then(|| crate::accounts::current().map(|w| w.id)).flatten();
     let mut codes = Vec::with_capacity(parts.len());
 
     for part in parts {
-        codes.push(store(&library_path, work.path(), part, &profile).await);
+        codes.push(store(&library_path, work.path(), part, &profile, owner.as_deref()).await);
     }
 
     drop(work);
@@ -214,7 +224,13 @@ async fn receive(
     redirect(back, &codes)
 }
 
-async fn store(library_path: &str, work: &Path, part: Part, profile: &str) -> &'static str {
+async fn store(
+    library_path: &str,
+    work: &Path,
+    part: Part,
+    profile: &str,
+    owner: Option<&str>,
+) -> &'static str {
     let Some(name) = safe_name(&part.name) else {
         return "format";
     };
@@ -225,6 +241,9 @@ async fn store(library_path: &str, work: &Path, part: Part, profile: &str) -> &'
 
             match atomic_copy(&part.path, &target).await {
                 Ok(_) => {
+                    if let Some(user) = owner {
+                        crate::library::owners::record(&target, user);
+                    }
                     info!("dropped {} ({} bytes)", target.display(), part.size);
                     "ok"
                 }
@@ -240,7 +259,7 @@ async fn store(library_path: &str, work: &Path, part: Part, profile: &str) -> &'
                 return "profile";
             }
 
-            convert(library_path, work, &part.path, &name, profile).await
+            convert(library_path, work, &part.path, &name, profile, owner).await
         }
         None => "format",
     }
@@ -252,6 +271,7 @@ async fn convert(
     input: &Path,
     name: &str,
     profile: &str,
+    owner: Option<&str>,
 ) -> &'static str {
     let suffix = kcc::extension(profile);
     let raw_stem = stem(name);
@@ -295,6 +315,9 @@ async fn convert(
 
     match atomic_copy(&output, &target).await {
         Ok(bytes) => {
+            if let Some(user) = owner {
+                crate::library::owners::record(&target, user);
+            }
             info!(
                 "converted {name} -> {} ({bytes} bytes, profile {profile})",
                 target.display()
@@ -562,6 +585,7 @@ fn controls() -> String {
 
 fn message(code: &str) -> Option<(&'static str, &'static str)> {
     match code {
+        "quota" => Some(("error", "This would go over your storage limit. Ask an admin for more room.")),
         "queued" => Some(("ok", "Sent for review. It joins the library once an admin approves it.")),
         "forbidden" => Some(("error", "You cannot add books on this server. Ask an admin.")),
         "ok" => Some(("ok", "Book added. It appears on the reader after the next sync.")),
@@ -606,3 +630,9 @@ fn render(action: &str, status: Option<&str>) -> String {
         .replace("{{NOTICE}}", &notices(status))
 }
 
+
+fn folder_size(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|entries| entries.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
+        .unwrap_or(0)
+}

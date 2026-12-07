@@ -195,6 +195,7 @@ async fn login(
         None => {
             session::failed(&ip, &name);
             warn!("failed sign-in for {name:?} from {ip}");
+            super::events::audit("failed sign-in", &format!("{name} from {ip}"));
             tokio::time::sleep(LAZY).await;
             Redirect::to("/?status=bad").into_response()
         }
@@ -336,6 +337,7 @@ async fn join(
             disabled: false,
             logins: Vec::new(),
             legacy: false,
+            quota_mb: None,
             created: now(),
         };
         book.users.push(user.clone());
@@ -347,6 +349,7 @@ async fn join(
         Some(Err(())) => back("taken"),
         Some(Ok(user)) => {
             info!("{} joined", user.username);
+            super::events::audit("joined", &user.username);
             let ip = session::client_ip(&headers, Some(peer));
             signed_in(&user, &headers, &ip)
         }
@@ -384,6 +387,8 @@ fn public(user: &User) -> Value {
         "recovery_left": user.recovery.len(),
         "logins": user.logins.iter().filter_map(|l| l.split(':').next()).collect::<Vec<_>>(),
         "created": user.created,
+        "quota_mb": user.quota_mb,
+        "used_mb": crate::library::owners::used_by(&user.id) / 1_048_576,
     })
 }
 
@@ -615,6 +620,8 @@ struct UserEdit {
     role: Option<Role>,
     disabled: Option<bool>,
     password: Option<String>,
+    /// Megabytes; a negative number means "use the default".
+    quota_mb: Option<i64>,
 }
 
 fn admins_left(book: &super::Book, without: &str) -> usize {
@@ -635,8 +642,23 @@ async fn edit_user(Path(id): Path<String>, Json(body): Json<UserEdit>) -> Respon
         Some(p) => tokio::task::spawn_blocking(move || hash(&p)).await.ok().flatten(),
         None => None,
     };
+    let hashed_set = hashed.is_some();
     let demotes = body.role == Some(Role::Member) || body.disabled == Some(true);
 
+    let mut parts = vec![id.clone()];
+    if let Some(r) = &body.role {
+        parts.push(format!("role {r:?}").to_lowercase());
+    }
+    if let Some(d) = body.disabled {
+        parts.push(if d { "disabled" } else { "enabled" }.into());
+    }
+    if let Some(mb) = body.quota_mb {
+        parts.push(if mb < 0 { "storage: default".into() } else { format!("storage: {mb} MB") });
+    }
+    if hashed_set {
+        parts.push("password reset".into());
+    }
+    let what = parts.join(", ");
     let result = change(|book| {
         if demotes && admins_left(book, &id) == 0 {
             return Err((StatusCode::CONFLICT, "Keep at least one admin."));
@@ -648,6 +670,9 @@ async fn edit_user(Path(id): Path<String>, Json(body): Json<UserEdit>) -> Respon
         if let Some(disabled) = body.disabled {
             user.disabled = disabled;
         }
+        if let Some(mb) = body.quota_mb {
+            user.quota_mb = u64::try_from(mb).ok();
+        }
         if let Some(h) = hashed {
             user.hash = h;
             user.totp = None;
@@ -658,6 +683,7 @@ async fn edit_user(Path(id): Path<String>, Json(body): Json<UserEdit>) -> Respon
 
     match result {
         Ok(()) => {
+            super::events::audit("changed user", &what);
             if body.disabled == Some(true) {
                 session::revoke_all(&id, None);
             }
@@ -688,6 +714,7 @@ async fn remove_user(Path(id): Path<String>) -> Response {
     session::revoke_all(&user.id, None);
     super::forget(&user.id);
     info!("deleted user {}", user.username);
+    super::events::audit("deleted user", &user.username);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -722,6 +749,7 @@ async fn new_invite(Json(body): Json<NewInvite>) -> Response {
         by: me.id,
     };
     let url = format!("{}/invite/{}", crate::auth::public_base(), invite.code);
+    super::events::audit("invite", &format!("{:?}", invite.role));
     change(|book| {
         let t = now();
         book.invites.retain(|i| i.expires > t);
@@ -735,6 +763,7 @@ async fn drop_invite(Path(code): Path<String>) -> Response {
         return r;
     }
     change(|book| book.invites.retain(|i| i.code != code));
+    super::events::audit("revoked invite", "");
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -757,6 +786,7 @@ async fn set_providers(Json(body): Json<super::Providers>) -> Response {
     if let Err(r) = admin() {
         return r;
     }
+    super::events::audit("sign-in providers", &format!("oidc {}, github {}", body.oidc, body.github));
     change(|book| book.providers = body);
     StatusCode::NO_CONTENT.into_response()
 }

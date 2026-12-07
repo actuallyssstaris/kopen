@@ -127,8 +127,11 @@ async fn approve(State(library): State<Library>, Route((user, file)): Route<(Str
     if let Err(error) = super::atomic_copy(&source, &target).await {
         return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response();
     }
+    crate::library::owners::record(&target, &user);
     let _ = tokio::fs::remove_file(&source).await;
     info!("approved upload {file}");
+    accounts::events::audit("approved upload", &file);
+    accounts::events::notify(&user, &format!("\"{file}\" was added to the library."));
     refresh(library).await;
     StatusCode::NO_CONTENT.into_response()
 }
@@ -142,6 +145,8 @@ async fn reject(Route((user, file)): Route<(String, String)>) -> Response {
     };
     let _ = tokio::fs::remove_file(&source).await;
     info!("rejected upload {file}");
+    accounts::events::audit("turned down upload", &file);
+    accounts::events::notify(&user, &format!("\"{file}\" was not added to the library."));
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -149,18 +154,35 @@ async fn settings() -> Response {
     if !is_admin() {
         return StatusCode::FORBIDDEN.into_response();
     }
-    Json(json!({ "uploads": accounts::lock().uploads })).into_response()
+    let book = accounts::lock();
+    Json(json!({ "uploads": book.uploads, "quota_mb": book.quota_mb })).into_response()
 }
 
 #[derive(Deserialize)]
 struct Settings {
-    uploads: accounts::UploadPolicy,
+    uploads: Option<accounts::UploadPolicy>,
+    quota_mb: Option<u64>,
 }
 
 async fn set_settings(Json(body): Json<Settings>) -> Response {
     if !is_admin() {
         return StatusCode::FORBIDDEN.into_response();
     }
-    accounts::change(|book| book.uploads = body.uploads);
+    let mut what = Vec::new();
+    if let Some(p) = &body.uploads {
+        what.push(format!("uploads: {p:?}").to_lowercase());
+    }
+    if let Some(mb) = body.quota_mb {
+        what.push(format!("storage per member: {mb} MB"));
+    }
+    accounts::events::audit("settings", &what.join(", "));
+    accounts::change(|book| {
+        if let Some(policy) = body.uploads {
+            book.uploads = policy;
+        }
+        if let Some(mb) = body.quota_mb {
+            book.quota_mb = mb;
+        }
+    });
     StatusCode::NO_CONTENT.into_response()
 }

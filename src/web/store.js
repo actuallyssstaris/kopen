@@ -410,8 +410,8 @@ function bind(sel, fn) {
 async function account() {
   title("Account");
   app.innerHTML = `<div class="page-head"><h1>Account</h1></div><p class="muted">Loading…</p>`;
-  let me, list;
-  try { [me, list] = await Promise.all([send("GET", "/api/me"), send("GET", "/api/me/sessions")]); }
+  let me, list, notes;
+  try { [me, list, notes] = await Promise.all([send("GET", "/api/me"), send("GET", "/api/me/sessions"), send("GET", "/api/me/notices")]); }
   catch { app.innerHTML = `<p class="muted">Could not load your account.</p>`; return; }
   const linked = new URL(location.href).searchParams.get("linked");
   if (linked) { toast(linked === "ok" ? "Login linked" : "That login belongs to another account"); history.replaceState(null, "", "/store/account"); }
@@ -422,6 +422,7 @@ async function account() {
 
   app.innerHTML = `
     <div class="page-head"><h1>Account</h1><p class="muted">Signed in as <b>${esc(me.username)}</b>${me.role === "admin" ? " · admin" : ""}</p></div>
+    ${notes.length ? `<section class="panel"><h2>Notices</h2>${notes.slice(0, 10).map((n) => `<div class="line${n.read ? "" : " unread"}"><span>${esc(n.text)}</span><em class="muted">${ago(n.t)}</em></div>`).join("")}</section>` : ""}
     <section class="panel">
       <h2>Kobo sync address</h2>
       <p class="muted">Set this as <code>api_endpoint</code> in your Kobo's config, or add it in WayPoint. Keep it private: it works like a password.</p>
@@ -450,6 +451,7 @@ async function account() {
       <section class="panel"><h2>Session</h2><p class="muted">Sign out of kOpen on this browser.</p><form method="post" action="/logout"><button class="btn">Sign out</button></form></section>
     </div>`;
 
+  if (notes.some((n) => !n.read)) send("POST", "/api/me/notices/read").then(() => document.querySelector(".me").classList.remove("dot")).catch(() => {});
   let sync = me.sync;
   const code = app.querySelector("[data-sync]");
   bind("[data-reveal]", (e) => {
@@ -483,9 +485,7 @@ function totpBox(me) {
   if (me.totp) {
     box.innerHTML = `<p class="muted">On. Sign-in asks for a code from your authenticator app. ${plural(me.recovery_left ?? 0, "recovery code")} left.</p><div class="hero-actions"><button class="btn" data-codes>New recovery codes</button><button class="btn" data-off>Turn off</button></div>`;
     box.querySelector("[data-codes]").onclick = async () => {
-      const password = prompt("Your old recovery codes stop working.
-
-Your password:");
+      const password = prompt("Your old recovery codes stop working.\n\nYour password:");
       if (!password) return;
       try { const r = await send("POST", "/api/me/recovery", { password }); me.recovery_left = r.recovery.length; showCodes(box, r.recovery, me); } catch (e) { toast(e.message); }
     };
@@ -516,23 +516,25 @@ Your password:");
 
 async function admin() {
   title("Admin");
-  let users, invites, providers, settings, pending;
-  try { [users, invites, providers, settings, pending] = await Promise.all([send("GET", "/api/admin/users"), send("GET", "/api/admin/invites"), send("GET", "/api/admin/providers"), send("GET", "/api/admin/settings"), send("GET", "/api/admin/pending")]); }
+  let users, invites, providers, settings, pending, audit;
+  try { [users, invites, providers, settings, pending, audit] = await Promise.all([send("GET", "/api/admin/users"), send("GET", "/api/admin/invites"), send("GET", "/api/admin/providers"), send("GET", "/api/admin/settings"), send("GET", "/api/admin/pending"), send("GET", "/api/admin/audit")]); }
   catch { app.innerHTML = `<p class="muted">Admins only.</p>`; return; }
 
   app.innerHTML = `
     <div class="page-head"><h1>Admin</h1><p class="muted">People on this server. Books are shared; progress, ratings and collections are per person.</p></div>
     <section class="panel"><h2>Users</h2>
-      ${users.map((u) => `<div class="line"><span><b>${esc(u.username)}</b> <em class="muted">${u.role}${u.disabled ? " · disabled" : ""}${u.totp ? " · 2FA" : ""}</em><br><em class="muted">joined ${when(u.created)}</em></span>
+      ${users.map((u) => `<div class="line"><span><b>${esc(u.username)}</b> <em class="muted">${u.role}${u.disabled ? " · disabled" : ""}${u.totp ? " · 2FA" : ""}</em><br><em class="muted">joined ${when(u.created)} · ${u.used_mb} MB used${u.quota_mb != null ? ` of ${u.quota_mb || "unlimited"}` : ""}</em></span>
         <span class="actions">
           <button class="btn" data-role="${esc(u.id)}" data-to="${u.role === "admin" ? "member" : "admin"}">${u.role === "admin" ? "Make member" : "Make admin"}</button>
           <button class="btn" data-toggle="${esc(u.id)}" data-to="${u.disabled ? "" : "1"}">${u.disabled ? "Enable" : "Disable"}</button>
+          <button class="btn" data-quota="${esc(u.id)}" data-now="${u.quota_mb ?? ""}">Storage</button>
           <button class="btn" data-reset="${esc(u.id)}">Reset password</button>
           <button class="btn" data-del="${esc(u.id)}" data-name="${esc(u.username)}">Delete</button>
         </span></div>`).join("")}
     </section>
     <section class="panel"><h2>Adding books</h2><p class="muted">Who may upload to the shared library.</p>
       ${[["admins", "Admins only"], ["review", "Everyone, an admin approves each book"], ["everyone", "Everyone, straight to the library"]].map(([v, l]) => `<label class="radio"><input type="radio" name="uploads" value="${v}"${settings.uploads === v ? " checked" : ""}> ${l}</label>`).join("")}
+      <label class="line">Storage per member (MB, 0 = no limit) <input type="number" min="0" name="quota" value="${settings.quota_mb}"></label>
       ${pending.length ? `<h2 class="sub">Waiting for review</h2>` + pending.map((p) => `<div class="line"><span><b>${esc(p.file)}</b><br><em class="muted">from ${esc(p.username)} · ${size(p.size)} · ${when(p.added)}</em></span><span class="actions"><button class="btn primary" data-approve="${esc(p.user)}/${enc(p.file)}">Add to library</button><button class="btn" data-reject="${esc(p.user)}/${enc(p.file)}">Turn down</button></span></div>`).join("") : ""}
     </section>
     <section class="panel"><h2>Invites</h2><p class="muted">Links work once and expire after 7 days.</p>
@@ -542,9 +544,18 @@ async function admin() {
     <section class="panel"><h2>Sign-in providers</h2>
       ${providers.length ? providers.map((p) => `<div class="line"><span>${esc(p.name)}<br><em class="muted">callback ${esc(p.callback)}</em></span><button class="btn" data-provider="${esc(p.id)}">${p.enabled ? "Turn off" : "Turn on"}</button></div>`).join("")
         : `<p class="muted">None set up. Add <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code>, <code>OIDC_CLIENT_SECRET</code> or <code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code> to the server's environment.</p>`}
+    </section>
+    <section class="panel"><h2>Activity</h2><p class="muted">Recent admin actions and failed sign-ins.</p>
+      ${audit.length ? audit.slice(0, 30).map((a) => `<div class="line"><span><b>${esc(a.action)}</b> ${esc(a.detail)}<br><em class="muted">${esc(a.who)}</em></span><em class="muted">${ago(a.t)}</em></div>`).join("") : `<p class="muted">Nothing yet.</p>`}
     </section>`;
 
   const act = async (fn) => { try { await fn(); admin(); } catch (e) { toast(e.message); } };
+  app.querySelector("input[name=quota]").onchange = (e) => act(() => send("PUT", "/api/admin/settings", { quota_mb: Math.max(0, parseInt(e.target.value, 10) || 0) }));
+  app.querySelectorAll("[data-quota]").forEach((b) => (b.onclick = () => {
+    const v = prompt("Storage for this member in MB. 0 = no limit, empty = use the default.", b.dataset.now);
+    if (v === null) return;
+    act(() => send("PUT", `/api/admin/users/${enc(b.dataset.quota)}`, { quota_mb: v.trim() === "" ? -1 : Math.max(0, parseInt(v, 10) || 0) }));
+  }));
   app.querySelectorAll("input[name=uploads]").forEach((r) => (r.onchange = () => act(() => send("PUT", "/api/admin/settings", { uploads: r.value }))));
   app.querySelectorAll("[data-approve]").forEach((b) => (b.onclick = () => act(() => send("POST", `/api/admin/pending/${b.dataset.approve}/approve`))));
   app.querySelectorAll("[data-reject]").forEach((b) => (b.onclick = () => { if (confirm("Turn this book down? The file is deleted.")) act(() => send("DELETE", `/api/admin/pending/${b.dataset.reject}`)); }));
@@ -811,3 +822,4 @@ function showCodes(box, codes, me) {
   box.querySelector("[data-copy-codes]").onclick = () => navigator.clipboard?.writeText(codes.join("\n")).then(() => toast("Copied"));
   box.querySelector("[data-done]").onclick = () => totpBox(me);
 }
+send("GET", "/api/me/notices").then((n) => { if (n.some((x) => !x.read)) document.querySelector(".me").classList.add("dot"); }).catch(() => {});

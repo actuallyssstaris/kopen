@@ -54,6 +54,7 @@ pub async fn start_server() {
         .merge(drop::create_drop_router(inner))
         .merge(accounts::web::router())
         .merge(drop::pending::router())
+        .merge(accounts::events::router())
         .merge(read::create_read_router().layer(CompressionLayer::new()))
         .merge(web::create_web_router().layer(CompressionLayer::new()))
         .fallback(not_found)

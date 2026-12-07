@@ -294,3 +294,6 @@ textarea { min-height: 140px; resize: vertical; }
 .panel h2.sub { margin-top: 20px; font-size: 18px; }
 .qr { display: block; margin: 12px 0; border-radius: 12px; background: #fff; padding: 6px; }
 .codes { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 32px; padding-left: 20px; margin: 12px 0 18px; }
+.me { position: relative; }
+.me.dot summary::after { content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
+.line.unread span { font-weight: 600; }

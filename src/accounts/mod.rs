@@ -1,6 +1,7 @@
 // People who use this server. Each one has a sync token for their Kobo,
 // a password, optional 2FA and optional linked sign-ins.
 
+pub mod events;
 pub mod oauth;
 pub mod session;
 pub mod totp;
@@ -59,6 +60,9 @@ pub struct User {
     /// The first admin keeps the data paths from before accounts existed.
     #[serde(default)]
     pub legacy: bool,
+    /// Overrides the server-wide upload limit.
+    #[serde(default)]
+    pub quota_mb: Option<u64>,
     #[serde(default)]
     pub created: u64,
 }
@@ -89,6 +93,9 @@ pub struct Book {
     pub providers: Providers,
     #[serde(default)]
     pub uploads: UploadPolicy,
+    /// Upload limit per member in MB, 0 for none.
+    #[serde(default)]
+    pub quota_mb: u64,
 }
 
 /// Who a request belongs to. Set by `gate` for the whole request.
@@ -167,6 +174,7 @@ fn book() -> &'static Mutex<Book> {
                 disabled: false,
                 logins: Vec::new(),
                 legacy: true,
+                quota_mb: None,
                 created: now(),
             });
             info!("created user admin; sign in with the old library key as password");

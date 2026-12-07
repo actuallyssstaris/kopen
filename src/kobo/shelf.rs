@@ -41,7 +41,7 @@ fn product(book: &Book) -> Value {
         "ContributorRoles": [{ "Name": book.author, "Role": "Author" }],
         "Description": book.description,
         "Language": "en",
-        "PublisherName": "kopen",
+        "PublisherName": "kOpen",
         "PublicationDate": "2000-01-01T00:00:00.0000000Z",
         "Slug": format!("kopen-{id}"),
         "ExternalIds": [],

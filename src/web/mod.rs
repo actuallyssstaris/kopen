@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     auth::api_key,
     drop::authorised,
-    kobo::reviews,
+    kobo::{reviews, tags},
     library::{
         models::{book_id, LibraryState},
         progress,
@@ -34,6 +34,17 @@ pub fn create_web_router() -> Router<Arc<Mutex<LibraryState>>> {
         .route("/store.js", get(script))
         .route("/api/books", get(books))
         .route("/api/books/{id}/review", put(review))
+        .route("/api/collections", get(collections).post(new_collection))
+        .route("/api/collections/{id}", put(edit_collection).delete(drop_collection))
+        .route("/logout", axum::routing::post(logout))
+}
+
+async fn logout() -> Response {
+    (
+        [(header::SET_COOKIE, format!("{}=; Path=/; Max-Age=0", crate::drop::COOKIE))],
+        Redirect::to("/"),
+    )
+        .into_response()
 }
 
 async fn page(headers: HeaderMap) -> Response {
@@ -72,6 +83,7 @@ struct Item {
     description: String,
     series: Option<Series>,
     format: &'static str,
+    drm: bool,
     size: u64,
     added: u64,
     percent: f64,
@@ -117,6 +129,7 @@ async fn books(State(library): State<Arc<Mutex<LibraryState>>>, headers: HeaderM
                     number: s.number,
                 }),
                 format: book.format(),
+                drm: book.drm,
                 size: book.size,
                 added: book
                     .modified
@@ -166,4 +179,66 @@ async fn review(
 
     reviews::set(&id, form.rating, form.title, form.body);
     StatusCode::NO_CONTENT.into_response()
+}
+
+// Collections. Json<> only accepts application/json, which a plain form on
+// another site cannot send, so these cannot be triggered cross-site.
+
+#[derive(Deserialize)]
+struct CollectionForm {
+    name: Option<String>,
+    items: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct Collection {
+    id: String,
+    name: String,
+    items: Vec<String>,
+}
+
+async fn collections(headers: HeaderMap) -> Response {
+    if !authorised(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let list: Vec<Collection> = tags::list()
+        .into_iter()
+        .map(|t| Collection { id: t.id, name: t.name, items: t.items })
+        .collect();
+    Json(list).into_response()
+}
+
+async fn new_collection(headers: HeaderMap, Json(form): Json<CollectionForm>) -> Response {
+    if !authorised(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match tags::create(form.name.as_deref().unwrap_or_default(), form.items.unwrap_or_default()) {
+        Some(t) => Json(Collection { id: t.id, name: t.name, items: t.items }).into_response(),
+        None => StatusCode::BAD_REQUEST.into_response(),
+    }
+}
+
+async fn edit_collection(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(form): Json<CollectionForm>,
+) -> Response {
+    if !authorised(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let mut done = true;
+    if let Some(name) = form.name {
+        done &= tags::rename(&id, &name);
+    }
+    if let Some(items) = form.items {
+        done &= tags::set_items(&id, items);
+    }
+    if done { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }.into_response()
+}
+
+async fn drop_collection(headers: HeaderMap, Path(id): Path<String>) -> Response {
+    if !authorised(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if tags::remove(&id) { StatusCode::NO_CONTENT } else { StatusCode::NOT_FOUND }.into_response()
 }

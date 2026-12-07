@@ -16,7 +16,7 @@ use flate2::{write::GzEncoder, Compression};
 use tracing::{debug, info, warn};
 
 use crate::{
-    kobo::{models::SyncToken, store},
+    kobo::{models::SyncToken, store, tags},
     library::{
         models::{refresh, retire, Book, LibraryState},
         progress,
@@ -41,8 +41,10 @@ pub fn create_library_router() -> Router<Arc<Mutex<LibraryState>>> {
         .route("/{book_id}", delete(handle_delete))
         .route("/{book_id}/state", get(handle_state).put(handle_book_state))
         .route("/{book_id}/metadata", get(handle_metadata))
-        .route("/tags/{book_or_tag_id}/items", post(tags))
-        .route("/tags/{book_or_tag_id}/items/delete", post(tags))
+        .route("/tags", post(create_tag))
+        .route("/tags/{tag_id}", axum::routing::put(tag).delete(tag))
+        .route("/tags/{tag_id}/items", post(tag_items))
+        .route("/tags/{tag_id}/items/delete", post(tag_items))
         .route("/sync", get(handle_sync))
         .fallback(store::forward)
 }
@@ -258,8 +260,62 @@ async fn not_ours(
     }
 }
 
-async fn tags(method: Method, uri: OriginalUri, headers: HeaderMap, body: Bytes) -> Response {
-    not_ours(method, uri, headers, body, StatusCode::OK).await
+// Collections live here. Ones that already existed in the Kobo cloud are
+// unknown to us and still go to Kobo.
+async fn create_tag(body: Bytes) -> Response {
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    let name = body.get("Name").and_then(|v| v.as_str()).unwrap_or_default();
+
+    match tags::create(name, tags::items_from(&body)) {
+        Some(tag) => {
+            info!("collection created: {}", tag.name);
+            (StatusCode::CREATED, Json(serde_json::json!(tag.id))).into_response()
+        }
+        None => StatusCode::BAD_REQUEST.into_response(),
+    }
+}
+
+async fn tag(
+    Path(tag_id): Path<String>,
+    method: Method,
+    uri: OriginalUri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !tags::exists(&tag_id) {
+        return not_ours(method, uri, headers, body, StatusCode::NOT_FOUND).await;
+    }
+
+    let done = if method == Method::DELETE {
+        tags::remove(&tag_id)
+    } else {
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        tags::rename(&tag_id, body.get("Name").and_then(|v| v.as_str()).unwrap_or_default())
+    };
+
+    if done { StatusCode::OK } else { StatusCode::BAD_REQUEST }.into_response()
+}
+
+async fn tag_items(
+    Path(tag_id): Path<String>,
+    method: Method,
+    uri: OriginalUri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !tags::exists(&tag_id) {
+        return not_ours(method, uri, headers, body, StatusCode::OK).await;
+    }
+
+    let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    let items = tags::items_from(&parsed);
+    let done = if uri.path().ends_with("/delete") {
+        tags::remove_items(&tag_id, &items)
+    } else {
+        tags::add_items(&tag_id, items)
+    };
+
+    if done { StatusCode::OK } else { StatusCode::NOT_FOUND }.into_response()
 }
 
 async fn handle_sync(
@@ -281,7 +337,10 @@ async fn handle_sync(
         .and_then(|value| value.to_str().ok())
         .and_then(SyncToken::decode);
 
-    if store::enabled() {
+    // Collections ride along with the library sync whenever they changed.
+    let tags_due = known.as_ref().is_none_or(|token| token.tags != tags::generation());
+
+    if store::enabled() || tags_due {
         return sync_with_store(version, state, books, library_path, known, headers).await;
     }
 
@@ -302,7 +361,7 @@ async fn handle_sync(
     };
 
     let mut response_headers = HeaderMap::new();
-    if let Ok(token) = HeaderValue::try_from(SyncToken::new(version, state).encode()) {
+    if let Ok(token) = HeaderValue::try_from(SyncToken { tags: tags::generation(), ..SyncToken::new(version, state) }.encode()) {
         response_headers.insert(SYNCTOKEN_HEADER, token);
     }
     response_headers.insert(
@@ -354,11 +413,22 @@ async fn sync_with_store(
     }
 
     let mut token = SyncToken::new(version, state);
+    let tag_generation = tags::generation();
+    if known.as_ref().is_none_or(|known| known.tags != tag_generation) {
+        events.extend(tags::sync_events());
+    }
+    token.tags = tag_generation;
     token.kobo = known.and_then(|token| token.kobo);
 
     let mut response_headers = HeaderMap::new();
 
-    if let Some(reply) = store::send(Method::GET, "/library/sync", &ask, Bytes::new()).await {
+    let reply = if store::enabled() {
+        store::send(Method::GET, "/library/sync", &ask, Bytes::new()).await
+    } else {
+        None
+    };
+
+    if let Some(reply) = reply {
         // Expired login and the like: let the device deal with it as usual.
         if !reply.status().is_success() {
             return store::into_response(reply).await;

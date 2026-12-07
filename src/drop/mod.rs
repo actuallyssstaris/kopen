@@ -34,7 +34,7 @@ const ICON_SMALL: &[u8] = include_bytes!("favicon-32.png");
 const ICON_TOUCH: &[u8] = include_bytes!("apple-touch-icon.png");
 
 const MAX_UPLOAD: usize = 512 * 1024 * 1024;
-const COOKIE: &str = "kobink";
+pub(crate) const COOKIE: &str = "kobink";
 const COOKIE_AGE: u32 = 30 * 24 * 60 * 60;
 const LAZY_ANSWER: Duration = Duration::from_millis(400);
 const DEFAULT_JOBS: usize = 2;

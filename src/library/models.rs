@@ -49,6 +49,7 @@ pub struct Book {
     pub modified: Option<SystemTime>,
     pub fixed_layout: bool,
     pub is_kepub: bool,
+    pub drm: bool,
     pub series: Option<BookSeries>,
 }
 
@@ -296,7 +297,35 @@ fn read_book(path: &Path, size: u64, modified: Option<SystemTime>) -> Option<Boo
         modified,
         fixed_layout,
         is_kepub: filename.ends_with(".kepub.epub"),
+        drm: has_drm(path),
         series,
+    })
+}
+
+// Adobe ADEPT, Readium LCP or other encrypted content. Font obfuscation alone is fine.
+pub fn has_drm(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else {
+        return false;
+    };
+
+    if zip.by_name("META-INF/rights.xml").is_ok() || zip.by_name("META-INF/license.lcpl").is_ok() {
+        return true;
+    }
+
+    let Ok(mut entry) = zip.by_name("META-INF/encryption.xml") else {
+        return false;
+    };
+    let mut xml = String::new();
+    if std::io::Read::read_to_string(&mut entry, &mut xml).is_err() {
+        return false;
+    }
+
+    xml.split("Algorithm=\"").skip(1).any(|rest| {
+        let algorithm = rest.split('"').next().unwrap_or_default();
+        !(algorithm.contains("obfuscation") || algorithm.contains("fonts") || algorithm.ends_with("/2008/embedding") || algorithm.ends_with("pdf/enc#RC"))
     })
 }
 

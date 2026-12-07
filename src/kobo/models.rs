@@ -22,6 +22,8 @@ pub struct SyncToken {
     // Kobo's own sync token, kept so the store side syncs from where it left off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kobo: Option<String>,
+    #[serde(default)]
+    pub tags: u64,
 }
 
 impl SyncToken {
@@ -31,6 +33,7 @@ impl SyncToken {
             library,
             state,
             kobo: None,
+            tags: 0,
         }
     }
 

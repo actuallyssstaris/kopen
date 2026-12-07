@@ -5,5 +5,6 @@ pub mod models;
 pub mod reviews;
 pub mod shelf;
 pub mod store;
+pub mod tags;
 
 pub use endpoints::create_kobo_router;

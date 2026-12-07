@@ -2,30 +2,46 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>kopen</title>
-<link rel="icon" href="/favicon-32.png">
-<link rel="stylesheet" href="/store.css">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>kOpen Store</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" href="/favicon-32.png?v=2" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
+<link rel="stylesheet" href="/store.css?v=2">
 </head>
 <body data-key="{{KEY}}">
 <header class="top">
   <div class="wrap bar">
-    <a class="logo" href="/store">kopen</a>
-    <form class="search" action="/store/search" autocomplete="off">
-      <input name="q" type="search" placeholder="Search by title, author or series" aria-label="Search">
-      <button type="submit" aria-label="Search"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button>
+    <a class="logo" href="/store">k<span>Open</span></a>
+    <form class="search" action="/store/search" autocomplete="off" role="search">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input name="q" type="search" placeholder="Search your books" aria-label="Search">
       <ul class="suggest" hidden></ul>
     </form>
-    <nav class="links">
-      <a href="/store/search?status=reading">Reading</a>
-      <a href="/">My Books</a>
-      <a class="red" href="/drop">Add books</a>
-    </nav>
+    <a class="btn primary add" href="/store/add">+ Add books</a>
+    <details class="me">
+      <summary aria-label="Account"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></summary>
+      <nav>
+        <a href="/store/account">Account</a>
+        <a href="/store/stats">Reading stats</a>
+        <button type="button" data-toggle-theme>Dark mode</button>
+        <form method="post" action="/logout"><button>Sign out</button></form>
+      </nav>
+    </details>
   </div>
+  <nav class="wrap tabs">
+    <a href="/store" data-tab="">Home</a>
+    <a href="/store/library" data-tab="library">My Books</a>
+    <a href="/store/collections" data-tab="collections">Collections</a>
+    <a href="/store/series" data-tab="series">Series</a>
+    <a href="/store/authors" data-tab="authors">Authors</a>
+    <a href="/store/stats" data-tab="stats">Stats</a>
+    <a href="/store/account" data-tab="account">Account</a>
+  </nav>
 </header>
 <main id="app" class="wrap"></main>
-<footer class="foot"><div class="wrap">kopen, your own Kobo cloud</div></footer>
+<footer class="foot"><div class="wrap"><span class="logo small">k<span>Open</span> Store</span><span>Your own Kobo cloud</span></div></footer>
 <div id="toast" role="status" hidden></div>
-<script src="/store.js" defer></script>
+<script src="/store.js?v=2" defer></script>
 </body>
 </html>

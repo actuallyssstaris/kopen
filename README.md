@@ -1,4 +1,4 @@
-# kopen
+# kOpen
 
 Your own Kobo sync server. Point the reader at it and your books show up like store books.
 
@@ -11,9 +11,9 @@ services:
   kopen:
     image: ghcr.io/actuallyssstaris/kopen:latest
     restart: unless-stopped
-    ports: ["3000:3000"]
+    ports: ["80:3000"]
     environment:
-      PUBLIC_URL: http://192.168.1.10:3000
+      PUBLIC_URL: http://192.168.1.10
       API_KEY: pick-a-secret
     volumes:
       - ./books:/library:ro
@@ -24,7 +24,7 @@ On the Kobo, in `.kobo/Kobo/Kobo eReader.conf`:
 
 ```ini
 [OneStoreServices]
-api_endpoint=http://192.168.1.10:3000/pick-a-secret/kobo
+api_endpoint=http://192.168.1.10/pick-a-secret/kobo
 ```
 
 Press Sync.

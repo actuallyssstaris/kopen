@@ -82,7 +82,8 @@ static INDEXES: Mutex<Vec<CachedIndex>> = Mutex::new(Vec::new());
 
 pub fn create_read_router() -> Router<Arc<Mutex<LibraryState>>> {
     Router::new()
-        .route("/", get(shelf))
+        .route("/", get(home))
+        .route("/shelf", get(shelf))
         .route("/read", get(move || async { Redirect::to("/") }))
         .route("/offline", get(offline))
         .route("/manifest.webmanifest", get(manifest_json))
@@ -154,6 +155,14 @@ fn version_of(book: &Book) -> String {
         .unwrap_or(0);
 
     format!("{:x}-{:x}", book.size, stamp)
+}
+
+async fn home(headers: HeaderMap, Query(status): Query<Status>) -> Response {
+    if authorised(&headers) {
+        return Redirect::to("/store").into_response();
+    }
+
+    Html(crate::drop::login_page(status.status.as_deref())).into_response()
 }
 
 async fn shelf(
@@ -544,6 +553,10 @@ async fn reader(
     let Some(book) = book else {
         return StatusCode::NOT_FOUND.into_response();
     };
+
+    if book.drm {
+        return Redirect::to(&format!("/store/book/{}", book.id)).into_response();
+    }
 
     Html(
         READER
@@ -1239,6 +1252,7 @@ mod tests {
             modified: None,
             fixed_layout: fixed,
             is_kepub: true,
+            drm: false,
             series: series.and_then(|(n, num)| BookSeries::new(n, num)),
         }
     }

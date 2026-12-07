@@ -1,17 +1,20 @@
-// kopen store pages. Everything is drawn from /api/books.
+// kOpen Store web app. Every page is drawn from /api/books.
 
 const app = document.getElementById("app");
 const KEY = document.body.dataset.key;
-const PER_PAGE = 12;
+const PER_PAGE = 24;
 let books = [];
+let shelves = [];
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const cover = (id, w = 355, h = 530) => `/${KEY}/covers/${id}/${w}/${h}/false/image.jpg`;
+const cover = (id, w = 355, h = 530) => `/${KEY}/covers/${encodeURIComponent(id)}/${w}/${h}/false/image.jpg`;
 const byId = (id) => books.find((b) => b.id === id);
-const slug = (s) => encodeURIComponent(s);
+const enc = encodeURIComponent;
 const size = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
-const when = (s) => (s ? new Date(s * 1000).toLocaleDateString() : "");
+const when = (s) => (s ? new Date(s * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "");
+const pct = (b) => Math.round(b.percent);
 const STATE = { unread: "Unread", reading: "Reading", finished: "Finished" };
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function toast(text) {
   const t = document.getElementById("toast");
@@ -21,33 +24,28 @@ function toast(text) {
   toast.timer = setTimeout(() => (t.hidden = true), 2500);
 }
 
+const star = (on) => `<svg viewBox="0 0 24 24" fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.6"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>`;
+
 function stars(rating, big = false) {
-  const star = (on) => `<svg viewBox="0 0 24 24" fill="${on ? "#bf0000" : "none"}" stroke="#bf0000" stroke-width="1.6"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>`;
   const label = rating ? `Rated ${rating} out of 5` : "Not rated";
   return `<span class="stars${big ? " big" : ""}" role="img" aria-label="${label}">${[1, 2, 3, 4, 5].map((n) => star(rating >= n)).join("")}</span>`;
 }
 
-function coverBox(b, w, h) {
-  return `<div class="cover"><span class="fallback">${esc(b.title)}</span><img src="${cover(b.id, w, h)}" alt="" loading="lazy"></div>`;
-}
+const coverBox = (b, w = 300, h = 450) =>
+  `<div class="cover"><span class="fallback">${esc(b.title)}</span><img src="${cover(b.id, w, h)}" alt="" loading="lazy"></div>`;
 
-function seriesLine(b) {
-  return b.series ? `Book ${esc(b.series.number)} - <a href="/store/series/${b.series.id}">${esc(b.series.name)}</a>` : "";
-}
-
-function authorLink(b) {
-  return b.author ? `<a href="/store/author/${slug(b.author)}">${esc(b.author)}</a>` : "Unknown author";
-}
+const stateLine = (b) => (b.status === "reading" ? `${pct(b)}% read` : STATE[b.status]);
+const seriesLine = (b) => (b.series ? `Book ${esc(b.series.number)} · <a href="/store/series/${enc(b.series.id)}">${esc(b.series.name)}</a>` : "");
+const authorLink = (b) => (b.author ? `<a href="/store/author/${enc(b.author)}">${esc(b.author)}</a>` : "Unknown author");
 
 function card(b) {
-  const meter = b.status === "reading" ? `<progress class="meter" max="100" value="${b.percent.toFixed(0)}"></progress>` : "";
-  return `<a class="card" href="/store/book/${b.id}">${coverBox(b, 149, 223)}${meter}<span class="title">${esc(b.title)}</span><span class="who">${esc(b.author)}</span></a>`;
+  const foot = b.status === "reading" ? `<progress class="meter" max="100" value="${pct(b)}"></progress>` : `<span class="state">${STATE[b.status]}</span>`;
+  return `<a class="card" href="/store/book/${enc(b.id)}">${coverBox(b)}<span class="title">${esc(b.title)}</span><span class="who">${esc(b.author)}</span>${foot}</a>`;
 }
 
 function shelf(title, list, more) {
   if (!list.length) return "";
-  const link = more ? `<a href="${more}">See all</a>` : "";
-  return `<section class="shelf"><div class="shelf-head"><h2>${esc(title)}</h2>${link}</div><div class="row">${list.map(card).join("")}</div></section>`;
+  return `<section class="shelf"><div class="shelf-head"><h2>${esc(title)}</h2>${more ? `<a href="${more}">See all →</a>` : ""}</div><div class="row">${list.slice(0, 20).map(card).join("")}</div></section>`;
 }
 
 const sorters = {
@@ -65,48 +63,79 @@ function matches(b, q) {
   return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
 
-// pages
-
-function home() {
-  document.title = "kopen";
-  const reading = books.filter((b) => b.status === "reading").sort((a, b) => b.percent - a.percent);
-  const recent = [...books].sort(sorters.added).slice(0, 14);
-  const unread = books.filter((b) => b.status === "unread");
-  const finished = books.filter((b) => b.status === "finished");
-  const rated = books.filter((b) => b.rating).sort(sorters.rating);
-
-  const series = new Map();
-  for (const b of books) if (b.series) (series.get(b.series.id) ?? series.set(b.series.id, []).get(b.series.id)).push(b);
-  const seriesShelves = [...series.values()]
-    .filter((list) => list.length > 1)
-    .map((list) => shelf(list[0].series.name, list.sort(sorters.series), `/store/series/${list[0].series.id}`))
-    .join("");
-
-  if (!books.length) {
-    app.innerHTML = `<h1>Your library is empty</h1><p class="empty">Drop EPUB files on the <a href="/drop">Add books</a> page.</p>`;
-    return;
-  }
-
-  app.innerHTML =
-    shelf("Continue reading", reading, "/store/search?status=reading") +
-    shelf("Recently added", recent, "/store/search?sort=added") +
-    shelf("Your top rated", rated, "/store/search?sort=rating") +
-    seriesShelves +
-    shelf("Not started", unread, "/store/search?status=unread") +
-    shelf("Finished", finished, "/store/search?status=finished");
+function strip(html) {
+  return new DOMParser().parseFromString(html || "", "text/html").body.textContent;
 }
 
-function list(title, items, params, base) {
-  const status = params.get("status") || "";
-  const sort = params.get("sort") || (base.includes("/series/") ? "series" : "title");
-  const page = Math.max(1, parseInt(params.get("page") || "1", 10));
+function groups(key) {
+  const map = new Map();
+  for (const b of [...books].sort((x, y) => x.added - y.added)) {
+    const k = key(b);
+    if (k) (map.get(k) ?? map.set(k, []).get(k)).push(b);
+  }
+  return map;
+}
 
-  let found = items.filter((b) => !status || b.status === status);
-  found = [...found].sort(sorters[sort] || sorters.title);
+function title(text) { document.title = text ? `${text} - kOpen Store` : "kOpen Store"; }
+
+// home
+
+function hero(b) {
+  return `<section class="hero">
+    <img class="hero-bg" src="${cover(b.id, 300, 450)}" alt="">
+    <a href="/store/book/${enc(b.id)}">${coverBox(b)}</a>
+    <div>
+      <p class="eyebrow">Continue reading</p>
+      <h1>${esc(b.title)}</h1>
+      <p class="by">by ${authorLink(b)}${b.series ? ` · ${seriesLine(b)}` : ""}</p>
+      <div class="hero-meter"><progress class="meter" max="100" value="${pct(b)}"></progress><span>${pct(b)}%</span></div>
+      <div class="hero-actions">
+        ${b.drm ? `<span class="badge">Kobo only</span>` : `<a class="btn primary" href="/read/${enc(b.id)}">Keep reading</a>`}
+        <a class="btn" href="/store/book/${enc(b.id)}">Details</a>
+      </div>
+    </div>
+  </section>`;
+}
+
+function home() {
+  title("");
+  if (!books.length) {
+    app.innerHTML = `<section class="hero welcome"><div><p class="eyebrow">Welcome</p><h1>Your shelf is empty</h1><p>Add EPUB, CBZ or PDF files and they turn up here and on your Kobo after the next sync.</p><a class="btn primary" href="/store/add">Add your first book</a></div></section>`;
+    return;
+  }
+  const reading = books.filter((b) => b.status === "reading").sort((a, b) => b.percent - a.percent);
+  const recent = [...books].sort(sorters.added);
+  const rated = books.filter((b) => b.rating).sort(sorters.rating);
+  const series = [...groups((b) => b.series?.id).values()].filter((l) => l.length > 1).sort((a, b) => b.length - a.length).slice(0, 4);
+
+  const top = reading[0] || recent[0];
+  const heroHtml = reading.length ? hero(top) : `<section class="hero welcome"><div><p class="eyebrow">${plural(books.length, "book")} on your shelf</p><h1>What will you read next?</h1><p>Pick something below, or open it on your Kobo. Progress follows you either way.</p><a class="btn primary" href="/store/library?status=unread">Browse unread</a></div></section>`;
+
+  app.innerHTML =
+    heroHtml +
+    shelf("Continue reading", reading.slice(1), "/store/library?status=reading") +
+    shelf("Recently added", recent, "/store/library?sort=added") +
+    shelf("Your top rated", rated, "/store/library?sort=rating") +
+    series.map((l) => shelf(l[0].series.name, l.sort(sorters.series), `/store/series/${enc(l[0].series.id)}`)).join("") +
+    shelf("Not started", books.filter((b) => b.status === "unread"), "/store/library?status=unread") +
+    shelf("Finished", books.filter((b) => b.status === "finished"), "/store/library?status=finished");
+}
+
+// lists
+
+function list(heading, items, params, base, crumbs = "") {
+  const status = params.get("status") || "";
+  const format = params.get("format") || "";
+  const view = params.get("view") || "grid";
+  const sort = params.get("sort") || (base.includes("/series/") ? "series" : "added");
+  const page = Math.max(1, parseInt(params.get("page") || "1", 10) || 1);
+
+  let found = items.filter((b) => (!status || b.status === status) && (!format || b.format === format));
+  found = [...found].sort(sorters[sort] || sorters.added);
 
   const total = found.length;
   const pages = Math.max(1, Math.ceil(total / PER_PAGE));
-  const from = (page - 1) * PER_PAGE;
+  const from = (Math.min(page, pages) - 1) * PER_PAGE;
   const shown = found.slice(from, from + PER_PAGE);
 
   const link = (changes) => {
@@ -117,29 +146,33 @@ function list(title, items, params, base) {
     return base + (s ? "?" + s : "");
   };
 
+  const count = (s) => items.filter((b) => !s || b.status === s).length;
   const chips = ["", "unread", "reading", "finished"]
-    .map((s) => `<a class="chip${s === status ? " on" : ""}" href="${link({ status: s })}">${s ? STATE[s] : "All"}</a>`)
-    .join("");
-
+    .map((s) => `<a class="chip${s === status ? " on" : ""}" href="${link({ status: s })}">${s ? STATE[s] : "All"} · ${count(s)}</a>`).join("");
+  const formats = [...new Set(items.map((b) => b.format))];
+  const formatSelect = formats.length > 1
+    ? `<select aria-label="Format" data-format><option value="">All formats</option>${formats.map((f) => `<option${f === format ? " selected" : ""}>${esc(f)}</option>`).join("")}</select>` : "";
   const options = [
-    ["title", "Title A-Z"], ["title-desc", "Title Z-A"], ["author", "Author"], ["added", "Recently added"],
-    ["rating", "Highest rated"], ["progress", "Progress"], ["series", "Series order"],
+    ["added", "Date added"], ["title", "Title A-Z"], ["title-desc", "Title Z-A"], ["author", "Author"],
+    ["rating", "Rating"], ["progress", "Progress"], ["series", "Series order"],
   ].map(([v, l]) => `<option value="${v}"${v === sort ? " selected" : ""}>${l}</option>`).join("");
 
-  const rows = shown.map((b) => `
-    <li class="result">
-      <a href="/store/book/${b.id}">${coverBox(b, 149, 223)}</a>
-      <div>
-        <h3><a href="/store/book/${b.id}">${esc(b.title)}</a></h3>
-        <dl><dd>by ${authorLink(b)}</dd>${b.series ? `<dd>${seriesLine(b)}</dd>` : ""}</dl>
-        ${stars(b.rating)}
-        <p class="synopsis">${esc(strip(b.description))}</p>
-      </div>
-      <div class="side">
-        <span class="state">${b.status === "reading" ? `${b.percent.toFixed(0)}% read` : STATE[b.status]}</span>
-        <a class="btn primary" href="/read/${b.id}">${b.status === "reading" ? "Continue" : "Read now"}</a>
-      </div>
-    </li>`).join("");
+  const body = view === "list"
+    ? `<ul class="results">${shown.map((b) => `
+      <li class="result">
+        <a href="/store/book/${enc(b.id)}">${coverBox(b, 200, 300)}</a>
+        <div>
+          <h3><a href="/store/book/${enc(b.id)}">${esc(b.title)}</a></h3>
+          <dl><dd>by ${authorLink(b)}</dd>${b.series ? `<dd>${seriesLine(b)}</dd>` : ""}</dl>
+          ${stars(b.rating)}
+          <p class="synopsis">${esc(strip(b.description))}</p>
+        </div>
+        <div class="side">
+          <span class="state">${stateLine(b)}</span>
+          ${b.drm ? `<span class="badge">Kobo only</span>` : `<a class="btn primary" href="/read/${enc(b.id)}">${b.status === "reading" ? "Continue" : "Read"}</a>`}
+        </div>
+      </li>`).join("")}</ul>`
+    : `<ul class="grid">${shown.map((b) => `<li>${card(b)}</li>`).join("")}</ul>`;
 
   let pager = "";
   if (pages > 1) {
@@ -148,83 +181,103 @@ function list(title, items, params, base) {
       if (n === 1 || n === pages || Math.abs(n - page) <= 2) nums.push(n === page ? `<span class="on">${n}</span>` : `<a href="${link({ page: String(n) })}">${n}</a>`);
       else if (nums[nums.length - 1] !== "<span>…</span>") nums.push("<span>…</span>");
     }
-    const prev = page > 1 ? `<a href="${link({ page: String(page - 1) })}" aria-label="Previous">‹</a>` : "";
-    const next = page < pages ? `<a href="${link({ page: String(page + 1) })}" aria-label="Next">›</a>` : "";
+    const prev = page > 1 ? `<a href="${link({ page: String(page - 1) })}" aria-label="Previous page">‹</a>` : "";
+    const next = page < pages ? `<a href="${link({ page: String(page + 1) })}" aria-label="Next page">›</a>` : "";
     pager = `<nav class="pages">${prev}${nums.join("")}${next}</nav>`;
   }
 
   app.innerHTML = `
-    <div class="crumbs"><a href="/store">Home</a> / ${esc(title)}</div>
-    <h1>${esc(title)}</h1>
-    <div class="filters">${chips}<select aria-label="Sort by" data-sort>${options}</select>${status ? `<a class="clear" href="${link({ status: "" })}">Clear All</a>` : ""}</div>
-    <p class="count">${total ? `Showing ${from + 1} - ${from + shown.length} of ${total} results` : "No books found"}</p>
-    <ul class="results">${rows}</ul>${pager}`;
+    ${crumbs}
+    <div class="page-head"><h1>${esc(heading)}</h1>
+      <div class="view"><a class="${view === "grid" ? "on" : ""}" href="${link({ view: "" })}">Grid</a><a class="${view === "list" ? "on" : ""}" href="${link({ view: "list" })}">List</a></div>
+    </div>
+    <div class="filters">${chips}<span class="spacer"></span>${formatSelect}<select aria-label="Sort by" data-sort>${options}</select></div>
+    <p class="count">${total ? `Showing ${from + 1} - ${from + shown.length} of ${total}` : "Nothing here yet."}</p>
+    ${body}${pager}`;
 
   app.querySelector("[data-sort]").onchange = (e) => go(link({ sort: e.target.value }));
+  const f = app.querySelector("[data-format]");
+  if (f) f.onchange = (e) => go(link({ format: e.target.value }));
 }
 
-function strip(html) {
-  const d = document.createElement("div");
-  d.innerHTML = html || "";
-  return d.textContent;
-}
+const back = (href, label) => `<div class="crumbs"><a href="${href}">${label}</a></div>`;
+
+function library(params) { title("My Books"); list("My Books", books, params, "/store/library"); }
 
 function search(params) {
   const q = params.get("q") || "";
   document.querySelector(".search input").value = q;
-  const items = q ? books.filter((b) => matches(b, q)) : books;
-  document.title = q ? `${q} - kopen` : "All books - kopen";
-  list(q ? `Results for "${q}"` : "All books", items, params, "/store/search");
+  title(q || "Search");
+  list(q ? `“${q}”` : "All books", q ? books.filter((b) => matches(b, q)) : books, params, "/store/search");
+}
+
+function seriesIndex() {
+  title("Series");
+  const all = [...groups((b) => b.series?.id).values()].sort((a, b) => a[0].series.name.localeCompare(b[0].series.name));
+  app.innerHTML = `<div class="page-head"><h1>Series</h1></div>
+    ${all.length ? `<ul class="tiles">${all.map((l) => {
+      const s = [...l].sort(sorters.series);
+      const done = l.filter((b) => b.status === "finished").length;
+      return `<li><a class="tile" href="/store/series/${enc(s[0].series.id)}"><div class="fan">${s.slice(0, 3).map((b) => coverBox(b, 120, 180)).join("")}</div><div><b>${esc(s[0].series.name)}</b><span>${plural(l.length, "book")} · ${done} finished</span></div></a></li>`;
+    }).join("")}</ul>` : `<p class="empty">No series yet. Books with series info show up here.</p>`}`;
+}
+
+function authorsIndex() {
+  title("Authors");
+  const all = [...groups((b) => b.author).entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  app.innerHTML = `<div class="page-head"><h1>Authors</h1></div>
+    <ul class="tiles">${all.map(([name, l]) => `<li><a class="tile" href="/store/author/${enc(name)}"><span class="avatar">${esc(name.trim()[0] || "?")}</span><div><b>${esc(name)}</b><span>${plural(l.length, "book")}</span></div></a></li>`).join("")}</ul>`;
 }
 
 function series(id, params) {
   const items = books.filter((b) => b.series?.id === id);
   if (!items.length) return missing();
-  document.title = `${items[0].series.name} - kopen`;
-  list(`${items[0].series.name} series`, items, params, `/store/series/${id}`);
+  title(items[0].series.name);
+  list(items[0].series.name, items, params, `/store/series/${enc(id)}`, back("/store/series", "← All series"));
 }
 
 function author(name, params) {
   const items = books.filter((b) => b.author === name);
   if (!items.length) return missing();
-  document.title = `${name} - kopen`;
-  list(name, items, params, `/store/author/${slug(name)}`);
+  title(name);
+  list(name, items, params, `/store/author/${enc(name)}`, back("/store/authors", "← All authors"));
 }
 
 function missing() {
-  document.title = "Not found - kopen";
-  app.innerHTML = `<h1>Not found</h1><p class="empty"><a href="/store">Back to the store</a></p>`;
+  title("Not found");
+  app.innerHTML = `<div class="empty"><h1>Not found</h1><p><a href="/store">Back home</a></p></div>`;
 }
+
+// book
 
 function book(id) {
   const b = byId(id);
   if (!b) return missing();
-  document.title = `${b.title} - kopen`;
+  title(b.title);
 
   const file = `${b.title.replace(/[^\w\- ]+/g, "").trim() || "book"}.${b.format === "KEPUB" ? "kepub.epub" : "epub"}`;
   const others = b.series ? books.filter((x) => x.series?.id === b.series.id && x.id !== b.id).sort(sorters.series) : [];
   const more = books.filter((x) => x.author === b.author && x.id !== b.id);
   const text = strip(b.description);
-  const progress = b.status === "reading" ? `${b.percent.toFixed(0)}% read` : STATE[b.status];
 
   app.innerHTML = `
-    <div class="crumbs"><a href="/store">Home</a> / ${b.series ? `<a href="/store/series/${b.series.id}">${esc(b.series.name)}</a> / ` : ""}${esc(b.title)}</div>
+    <div class="crumbs"><a href="/store/library">My Books</a>${b.series ? ` / <a href="/store/series/${enc(b.series.id)}">${esc(b.series.name)}</a>` : ""}</div>
     <div class="book">
       ${coverBox(b, 355, 530)}
       <div class="info">
         <h1>${esc(b.title)}</h1>
-        ${stars(b.rating)} <span class="muted">${b.rating ? "Your rating" : ""}</span>
+        ${stars(b.rating)}
         <p class="by">by ${authorLink(b)}</p>
         ${b.series ? `<p class="by">${seriesLine(b)}</p>` : ""}
         <div class="desc${text.length > 600 ? " short" : ""}">${text ? `<p>${esc(text)}</p>` : `<p class="muted">No synopsis.</p>`}</div>
         ${text.length > 600 ? `<button class="more" data-more>See more</button>` : ""}
       </div>
       <aside class="box">
-        <span class="big">${progress}</span>
-        ${b.status === "reading" ? `<progress class="meter" max="100" value="${b.percent.toFixed(0)}"></progress>` : ""}
-        <a class="btn primary block" href="/read/${b.id}">${b.status === "reading" ? "Continue reading" : "Read now"}</a>
-        <a class="btn block" href="/${KEY}/download/${b.id}/${b.format}/${encodeURIComponent(file)}" download>Download ${b.format}</a>
-        <p class="muted">On your Kobo, sync to get it in My Books.</p>
+        <span class="big">${stateLine(b)}</span>
+        ${b.status === "reading" ? `<progress class="meter" max="100" value="${pct(b)}"></progress>` : ""}
+        ${b.drm ? `<span class="badge">Kobo only</span><p class="muted">This book has DRM. It opens on your Kobo, not in the browser.</p>` : `<a class="btn primary block" href="/read/${enc(b.id)}">${b.status === "reading" ? "Continue reading" : "Read now"}</a>`}
+        <a class="btn block" href="/${KEY}/download/${enc(b.id)}/${enc(b.format)}/${enc(file)}" download>Download ${esc(b.format)}</a>
+        <p class="muted">Sync your Kobo to get it in My Books.</p>
       </aside>
     </div>
 
@@ -232,34 +285,33 @@ function book(id) {
       <h2>About this book</h2>
       <div class="stats">
         <div><b>${size(b.size)}</b><span>File size</span></div>
-        <div><b>${b.format}</b><span>Format</span></div>
-        <div><b>${b.status === "reading" ? b.percent.toFixed(0) + "%" : STATE[b.status]}</b><span>Progress</span></div>
+        <div><b>${esc(b.format)}</b><span>Format</span></div>
+        <div><b>${b.status === "reading" ? pct(b) + "%" : STATE[b.status]}</b><span>Progress</span></div>
+        <div><b>${when(b.added)}</b><span>Added</span></div>
       </div>
-      <details open><summary>Book details</summary>
+      <details class="fold" open><summary>Book details</summary>
         <table class="facts">
           <tr><th>Title</th><td>${esc(b.title)}</td></tr>
           <tr><th>Author</th><td>${esc(b.author)}</td></tr>
           ${b.series ? `<tr><th>Series</th><td>${esc(b.series.name)}, book ${esc(b.series.number)}</td></tr>` : ""}
-          <tr><th>Added</th><td>${when(b.added)}</td></tr>
-          <tr><th>File format</th><td>${b.format}</td></tr>
+          <tr><th>File format</th><td>${esc(b.format)}${b.drm ? " (DRM)" : ""}</td></tr>
           <tr><th>File size</th><td>${size(b.size)}</td></tr>
         </table>
       </details>
-      <details><summary>How to read</summary><p class="muted">Read it here in the browser, or sync your Kobo. Progress is shared between both.</p></details>
+      <details class="fold"><summary>How to read</summary><p class="muted">Read it here in the browser, or sync your Kobo. Progress is shared between both.</p></details>
     </section>
 
-    ${shelf("In this series", others, b.series ? `/store/series/${b.series.id}` : "")}
-    ${shelf(`More by ${b.author}`, more, `/store/author/${slug(b.author)}`)}
+    ${shelf("In this series", others, b.series ? `/store/series/${enc(b.series.id)}` : "")}
+    ${shelf(`More by ${b.author}`, more, `/store/author/${enc(b.author)}`)}
 
-    <section class="review">
-      <h2>Rating and review</h2>
-      <div data-review></div>
-    </section>`;
+    <section class="panel in-collections"><h2>Collections</h2><div data-collections></div></section>
+
+    <section class="review"><h2>Your rating and review</h2><div data-review></div></section>`;
 
   const btn = app.querySelector("[data-more]");
   if (btn) btn.onclick = () => { app.querySelector(".desc").classList.remove("short"); btn.remove(); };
-
   reviewBox(b);
+  collectionBox(b);
 }
 
 function reviewBox(b, editing = false) {
@@ -267,7 +319,7 @@ function reviewBox(b, editing = false) {
   const has = b.rating || b.review_title || b.review_body;
 
   if (has && !editing) {
-    el.innerHTML = `<div class="mine">${stars(b.rating)}<h4>${esc(b.review_title)}</h4><p>${esc(b.review_body)}</p><button class="btn grey" data-edit>Edit</button></div>`;
+    el.innerHTML = `<div class="mine">${stars(b.rating)}<h4>${esc(b.review_title)}</h4><p>${esc(b.review_body)}</p><button class="btn" data-edit>Edit</button></div>`;
     el.querySelector("[data-edit]").onclick = () => reviewBox(b, true);
     return;
   }
@@ -275,13 +327,13 @@ function reviewBox(b, editing = false) {
   let rating = b.rating || 0;
   el.innerHTML = `
     <form>
-      <span class="stars big" data-pick>${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-n="${n}" aria-label="${n} stars"></button>`).join("")}</span>
+      <span class="stars big">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-n="${n}" aria-label="${n} stars"></button>`).join("")}</span>
       <input name="title" placeholder="Title" maxlength="200" value="${esc(b.review_title)}">
       <textarea name="body" placeholder="What did you think?" maxlength="5000">${esc(b.review_body)}</textarea>
-      <div><button class="btn primary">Save</button>${has ? ` <button type="button" class="btn grey" data-cancel>Cancel</button>` : ""}</div>
+      <div><button class="btn primary">Save</button>${has ? ` <button type="button" class="btn" data-cancel>Cancel</button>` : ""}</div>
     </form>`;
 
-  const paint = () => el.querySelectorAll("[data-n]").forEach((s) => (s.innerHTML = stars(+s.dataset.n <= rating ? 1 : 0).match(/<svg.*?<\/svg>/)[0]));
+  const paint = () => el.querySelectorAll("[data-n]").forEach((s) => (s.innerHTML = star(+s.dataset.n <= rating)));
   el.querySelectorAll("[data-n]").forEach((s) => (s.onclick = () => { rating = +s.dataset.n === rating ? 0 : +s.dataset.n; paint(); }));
   paint();
 
@@ -292,7 +344,7 @@ function reviewBox(b, editing = false) {
     e.preventDefault();
     const f = new FormData(e.target);
     const body = { rating: rating || null, title: f.get("title"), body: f.get("body") };
-    const res = await fetch(`/api/books/${b.id}/review`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(`/api/books/${enc(b.id)}/review`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     if (!res.ok) return toast("Could not save");
     Object.assign(b, { rating: body.rating, review_title: body.title.trim(), review_body: body.body.trim() });
     toast("Saved");
@@ -300,18 +352,151 @@ function reviewBox(b, editing = false) {
   };
 }
 
+// stats
+
+function stats() {
+  title("Reading stats");
+  const n = (s) => books.filter((b) => b.status === s).length;
+  const rated = books.filter((b) => b.rating);
+  const avg = rated.length ? (rated.reduce((s, b) => s + b.rating, 0) / rated.length).toFixed(1) : "–";
+  const bytes = books.reduce((s, b) => s + b.size, 0);
+  const top = [...groups((b) => b.author).entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 8);
+  const max = top[0]?.[1].length || 1;
+  const months = new Map();
+  for (const b of [...books].sort((x, y) => x.added - y.added)) {
+    const d = new Date(b.added * 1000);
+    const k = d.toLocaleDateString(undefined, { year: "numeric", month: "short" });
+    months.set(k, (months.get(k) || 0) + 1);
+  }
+  const recent = [...months.entries()].slice(-12);
+  const mmax = Math.max(1, ...recent.map((m) => m[1]));
+  const bar = (label, value, top) => `<div><span>${esc(label)}</span><progress class="meter" max="${top}" value="${value}"></progress><em>${value}</em></div>`;
+
+  app.innerHTML = `
+    <div class="page-head"><h1>Reading stats</h1></div>
+    <div class="kpis">
+      <div><b>${books.length}</b><span>Books</span></div>
+      <div><b>${n("finished")}</b><span>Finished</span></div>
+      <div><b>${n("reading")}</b><span>In progress</span></div>
+      <div><b>${avg}</b><span>Average rating</span></div>
+    </div>
+    <div class="split">
+      <section class="panel"><h2>Top authors</h2><div class="bars">${top.map(([a, l]) => bar(a, l.length, max)).join("")}</div></section>
+      <section class="panel"><h2>Books added</h2><div class="bars">${recent.map(([m, c]) => bar(m, c, mmax)).join("")}</div></section>
+    </div>
+    <section class="panel"><h2>Library</h2><p class="muted">${plural(books.length, "book")}, ${size(bytes)} in total. ${n("unread")} not started yet.</p></section>`;
+}
+
+// account
+
+function account() {
+  title("Account");
+  const sync = `${location.origin}/${KEY}/kobo`;
+  app.innerHTML = `
+    <div class="page-head"><h1>Account</h1></div>
+    <section class="panel">
+      <h2>Kobo sync address</h2>
+      <p class="muted">Set this as <code>api_endpoint</code> in your Kobo's config, or add it in WayPoint. Keep it private: it works like a password.</p>
+      <div class="copy"><code data-sync>••••••••••••••••••••••••</code><button class="btn" data-reveal>Show</button><button class="btn" data-copy>Copy</button></div>
+    </section>
+    <div class="split">
+      <section class="panel"><h2>Appearance</h2><p class="muted">Light or dark, saved in this browser.</p><button class="btn" data-theme-btn>${theme() === "dark" ? "Use light mode" : "Use dark mode"}</button></section>
+      <section class="panel"><h2>Session</h2><p class="muted">Sign out of kOpen on this browser.</p><form method="post" action="/logout"><button class="btn">Sign out</button></form></section>
+    </div>`;
+  const code = app.querySelector("[data-sync]");
+  app.querySelector("[data-reveal]").onclick = (e) => {
+    const shown = e.target.textContent === "Hide";
+    code.textContent = shown ? "••••••••••••••••••••••••" : sync;
+    e.target.textContent = shown ? "Show" : "Hide";
+  };
+  app.querySelector("[data-copy]").onclick = () => navigator.clipboard?.writeText(sync).then(() => toast("Copied"), () => toast("Copy failed"));
+  app.querySelector("[data-theme-btn]").onclick = () => { toggleTheme(); account(); };
+}
+
+// add books
+
+function add() {
+  title("Add books");
+  app.innerHTML = `
+    <div class="page-head"><h1>Add books</h1></div>
+    <label class="dropzone" data-drop>
+      <input type="file" accept=".epub,.kepub,.cbz,.pdf" multiple>
+      <b>Drop books here</b>
+      <span class="muted">or click to choose · EPUB, CBZ, PDF</span>
+    </label>
+    <ul class="uploads"></ul>`;
+
+  const zone = app.querySelector("[data-drop]");
+  const input = zone.querySelector("input");
+  const out = app.querySelector(".uploads");
+
+  const send = async (files) => {
+    for (const file of files) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>${esc(file.name)}</span><em>Uploading…</em>`;
+      out.prepend(li);
+      const body = new FormData();
+      body.append("file", file);
+      try {
+        const res = await fetch("/upload", { method: "POST", body });
+        const page = new DOMParser().parseFromString(await res.text(), "text/html");
+        const notice = page.querySelector(".notice");
+        const ok = Boolean(notice?.classList.contains("ok"));
+        li.className = ok ? "ok" : "bad";
+        li.querySelector("em").textContent = notice ? notice.textContent.trim() : res.ok ? "Done" : "Upload failed";
+      } catch {
+        li.className = "bad";
+        li.querySelector("em").textContent = "Upload failed";
+      }
+    }
+    load();
+  };
+
+  input.onchange = () => { send([...input.files]); input.value = ""; };
+  ["dragenter", "dragover"].forEach((t) => zone.addEventListener(t, (e) => { e.preventDefault(); zone.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((t) => zone.addEventListener(t, () => zone.classList.remove("over")));
+  zone.addEventListener("drop", (e) => { e.preventDefault(); if (e.dataTransfer?.files.length) send([...e.dataTransfer.files]); });
+}
+
+// theme
+
+function theme() { return localStorage.getItem("kopen-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); }
+function applyTheme() {
+  document.documentElement.dataset.theme = theme();
+  const b = document.querySelector("[data-toggle-theme]");
+  if (b) b.textContent = theme() === "dark" ? "Light mode" : "Dark mode";
+}
+function toggleTheme() { localStorage.setItem("kopen-theme", theme() === "dark" ? "light" : "dark"); applyTheme(); }
+applyTheme();
+document.querySelector("[data-toggle-theme]").onclick = toggleTheme;
+
 // router
+
+const TABS = { collections: "collections", collection: "collections", library: "library", search: "library", book: "library", series: "series", author: "authors", authors: "authors", stats: "stats", account: "account" };
 
 function route() {
   const url = new URL(location.href);
   const parts = url.pathname.replace(/^\/store\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  const p = url.searchParams;
   window.scrollTo(0, 0);
+  document.querySelector(".me").open = false;
+  const tab = TABS[parts[0]] ?? (parts.length ? "-" : "");
+  document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
 
   if (!parts.length) return home();
-  if (parts[0] === "search") return search(url.searchParams);
-  if (parts[0] === "book" && parts[1]) return book(parts[1]);
-  if (parts[0] === "series" && parts[1]) return series(parts[1], url.searchParams);
-  if (parts[0] === "author" && parts[1]) return author(parts[1], url.searchParams);
+  switch (parts[0]) {
+    case "library": return library(p);
+    case "search": return search(p);
+    case "book": return parts[1] ? book(parts[1]) : missing();
+    case "series": return parts[1] ? series(parts[1], p) : seriesIndex();
+    case "author": return parts[1] ? author(parts[1], p) : missing();
+    case "authors": return authorsIndex();
+    case "collections": return collectionsIndex();
+    case "collection": return parts[1] ? collection(parts[1], p) : missing();
+    case "stats": return stats();
+    case "account": return account();
+    case "add": return add();
+  }
   missing();
 }
 
@@ -329,7 +514,7 @@ document.addEventListener("click", (e) => {
 });
 window.addEventListener("popstate", route);
 
-// search box with suggestions
+// search box
 
 const form = document.querySelector(".search");
 const input = form.querySelector("input");
@@ -342,7 +527,7 @@ input.addEventListener("input", () => {
   const q = input.value.trim();
   const hits = q.length < 2 ? [] : books.filter((b) => matches(b, q)).slice(0, 6);
   pick = -1;
-  box.innerHTML = hits.map((b) => `<li><a href="/store/book/${b.id}"><img src="${cover(b.id, 64, 96)}" alt=""><span>${esc(b.title)}<small>${esc(b.author)}${b.series ? " · " + esc(b.series.name) : ""}</small></span></a></li>`).join("");
+  box.innerHTML = hits.map((b) => `<li><a href="/store/book/${enc(b.id)}"><img src="${cover(b.id, 68, 100)}" alt=""><span>${esc(b.title)}<small>${esc(b.author)}${b.series ? " · " + esc(b.series.name) : ""}</small></span></a></li>`).join("");
   box.hidden = !hits.length;
 });
 
@@ -365,20 +550,89 @@ form.addEventListener("submit", (e) => {
   e.preventDefault();
   hideSuggest();
   const q = input.value.trim();
-  go(q ? `/store/search?q=${encodeURIComponent(q)}` : "/store/search");
+  go(q ? `/store/search?q=${enc(q)}` : "/store/library");
 });
 
 // start
 
-fetch("/api/books")
-  .then((r) => {
-    if (r.status === 401) location.href = "/";
-    return r.json();
-  })
-  .then((data) => { books = data; route(); })
-  .catch(() => { app.innerHTML = `<p class="empty">Could not load your library.</p>`; });
+function load(first) {
+  return fetch("/api/books", { cache: "no-store" })
+    .then((r) => {
+      if (r.status === 401) { location.href = "/"; throw new Error("signed out"); }
+      return r.json();
+    })
+    .then((data) => { books = data; return fetch("/api/collections", { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])); })
+    .then((data) => { shelves = data || []; if (first) route(); })
+    .catch(() => { if (first) app.innerHTML = `<p class="empty">Could not load your library.</p>`; });
+}
+load(true);
 
 // Covers that fail to load fall back to the title block.
 document.addEventListener("error", (e) => {
-  if (e.target.tagName === "IMG") e.target.closest(".suggest") ? (e.target.style.visibility = "hidden") : e.target.remove();
+  const img = e.target;
+  if (img.tagName !== "IMG") return;
+  if (img.closest(".cover")) img.remove();
+  else img.hidden = true;
 }, true);
+
+// collections
+
+async function api(method, url, body) {
+  const res = await fetch(url, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  if (!res.ok) throw new Error(res.status);
+  return res.status === 204 ? null : res.json();
+}
+
+const shelfById = (id) => shelves.find((s) => s.id === id);
+const inShelf = (s) => s.items.map(byId).filter(Boolean);
+
+function collectionsIndex() {
+  title("Collections");
+  app.innerHTML = `
+    <div class="page-head"><h1>Collections</h1></div>
+    <form class="new-collection"><input name="name" placeholder="New collection name" maxlength="100" required><button class="btn primary">Create</button></form>
+    ${shelves.length ? `<ul class="tiles">${shelves.map((s) => {
+      const list = inShelf(s);
+      return `<li><a class="tile" href="/store/collection/${enc(s.id)}"><div class="fan">${list.slice(0, 3).map((b) => coverBox(b, 120, 180)).join("") || `<div class="cover"></div>`}</div><div><b>${esc(s.name)}</b><span>${plural(list.length, "book")}</span></div></a></li>`;
+    }).join("")}</ul>` : `<p class="empty">No collections yet. Make one here or on your Kobo, it syncs both ways.</p>`}`;
+
+  app.querySelector(".new-collection").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const s = await api("POST", "/api/collections", { name: new FormData(e.target).get("name") });
+      shelves.push(s);
+      go(`/store/collection/${enc(s.id)}`);
+    } catch { toast("Could not create"); }
+  };
+}
+
+function collection(id, params) {
+  const s = shelfById(id);
+  if (!s) return missing();
+  title(s.name);
+  list(s.name, inShelf(s), params, `/store/collection/${enc(id)}`, back("/store/collections", "← All collections"));
+  app.querySelector(".page-head").insertAdjacentHTML("beforeend", `<div class="hero-actions"><button class="btn" data-rename>Rename</button><button class="btn" data-delete>Delete</button></div>`);
+  app.querySelector("[data-rename]").onclick = async () => {
+    const name = prompt("Collection name", s.name);
+    if (!name?.trim()) return;
+    try { await api("PUT", `/api/collections/${enc(id)}`, { name }); s.name = name.trim(); route(); } catch { toast("Could not rename"); }
+  };
+  app.querySelector("[data-delete]").onclick = async () => {
+    if (!confirm(`Delete "${s.name}"? The books stay in your library.`)) return;
+    try { await api("DELETE", `/api/collections/${enc(id)}`); shelves = shelves.filter((x) => x !== s); go("/store/collections"); } catch { toast("Could not delete"); }
+  };
+}
+
+function collectionBox(b) {
+  const el = app.querySelector("[data-collections]");
+  if (!shelves.length) {
+    el.innerHTML = `<p class="muted">No collections yet. <a href="/store/collections">Make one</a>.</p>`;
+    return;
+  }
+  el.innerHTML = shelves.map((s) => `<button type="button" class="chip${s.items.includes(b.id) ? " on" : ""}" data-shelf="${esc(s.id)}">${esc(s.name)}</button>`).join(" ");
+  el.querySelectorAll("[data-shelf]").forEach((btn) => (btn.onclick = async () => {
+    const s = shelfById(btn.dataset.shelf);
+    const items = s.items.includes(b.id) ? s.items.filter((i) => i !== b.id) : [...s.items, b.id];
+    try { await api("PUT", `/api/collections/${enc(s.id)}`, { items }); s.items = items; collectionBox(b); } catch { toast("Could not update"); }
+  }));
+}

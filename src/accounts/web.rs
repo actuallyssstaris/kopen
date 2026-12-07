@@ -41,6 +41,7 @@ pub fn router() -> Router<State> {
         .route("/api/me/password", post(password))
         .route("/api/me/totp", post(totp_begin).put(totp_confirm))
         .route("/api/me/totp/off", post(totp_off))
+        .route("/api/me/recovery", post(new_recovery))
         .route("/api/me/sessions", get(sessions))
         .route("/api/me/sessions/{id}", delete(end_session))
         .route("/api/me/token", post(new_token))
@@ -87,11 +88,11 @@ pub fn login_page(status: Option<&str>, step: Option<&str>) -> Html<String> {
     if step == Some("code") {
         return page(
             "Two-step check",
-            "Enter the 6-digit code from your authenticator app.",
+            "Enter the 6-digit code from your authenticator app, or one of your recovery codes.",
             status,
             r#"<form method="post" action="/login/code">
       <label class="field"><span>Code</span>
-        <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" required autofocus></label>
+        <input name="code" autocomplete="one-time-code" autocapitalize="none" required autofocus></label>
       <button class="btn primary block">Verify</button>
     </form>"#,
         );
@@ -231,7 +232,8 @@ async fn login_code(
         return Redirect::to("/?status=expired").into_response();
     };
 
-    if !user.totp.as_deref().is_some_and(|s| totp::check(s, &form.code, now())) {
+    let by_app = user.totp.as_deref().is_some_and(|s| totp::check(s, &form.code, now()));
+    if !by_app && !use_recovery(&user.id, &form.code) {
         tokio::time::sleep(LAZY).await;
         return Redirect::to("/?step=code&status=code").into_response();
     }
@@ -247,6 +249,19 @@ async fn login_code(
         .headers_mut()
         .append(header::SET_COOKIE, session::clear_cookie("kopen_code").parse().expect("ascii"));
     response
+}
+
+/// Spends a recovery code if it matches one.
+fn use_recovery(user: &str, code: &str) -> bool {
+    let wanted = totp::digest(code);
+    change(|book| {
+        let Some(u) = book.users.iter_mut().find(|u| u.id == user) else {
+            return false;
+        };
+        let before = u.recovery.len();
+        u.recovery.retain(|h| !session::equal(h, &wanted));
+        before != u.recovery.len()
+    })
 }
 
 async fn logout(headers: HeaderMap) -> Response {
@@ -316,6 +331,7 @@ async fn join(
             role: invite.role,
             hash: hashed,
             totp: None,
+            recovery: Vec::new(),
             token: random_hex(1),
             disabled: false,
             logins: Vec::new(),
@@ -365,6 +381,7 @@ fn public(user: &User) -> Value {
         "role": user.role,
         "disabled": user.disabled,
         "totp": user.totp.is_some(),
+        "recovery_left": user.recovery.len(),
         "logins": user.logins.iter().filter_map(|l| l.split(':').next()).collect::<Vec<_>>(),
         "created": user.created,
     })
@@ -455,7 +472,8 @@ async fn totp_begin() -> Response {
     };
     let secret = totp::new_secret();
     pending_secrets().insert(user.id.clone(), (secret.clone(), now() + 15 * 60));
-    Json(json!({ "secret": secret, "uri": totp::uri(&secret, &user.username) })).into_response()
+    let uri = totp::uri(&secret, &user.username);
+    Json(json!({ "secret": secret, "qr": totp::qr_svg(&uri), "uri": uri })).into_response()
 }
 
 async fn totp_confirm(Json(body): Json<Code>) -> Response {
@@ -470,12 +488,14 @@ async fn totp_confirm(Json(body): Json<Code>) -> Response {
         return (StatusCode::BAD_REQUEST, "That code did not match.").into_response();
     }
     pending_secrets().remove(&user.id);
+    let (codes, hashes) = totp::recovery_codes();
     change(|book| {
         if let Some(u) = book.users.iter_mut().find(|u| u.id == user.id) {
             u.totp = Some(secret);
+            u.recovery = hashes;
         }
     });
-    StatusCode::NO_CONTENT.into_response()
+    Json(json!({ "recovery": codes })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -494,9 +514,30 @@ async fn totp_off(Json(body): Json<Confirm>) -> Response {
     change(|book| {
         if let Some(u) = book.users.iter_mut().find(|u| u.id == user.id) {
             u.totp = None;
+            u.recovery.clear();
         }
     });
     StatusCode::NO_CONTENT.into_response()
+}
+
+async fn new_recovery(Json(body): Json<Confirm>) -> Response {
+    let user = match me_user() {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if user.totp.is_none() {
+        return (StatusCode::BAD_REQUEST, "Turn on two-step sign-in first.").into_response();
+    }
+    if !check_password(&user, body.password).await {
+        return (StatusCode::FORBIDDEN, "Password is wrong.").into_response();
+    }
+    let (codes, hashes) = totp::recovery_codes();
+    change(|book| {
+        if let Some(u) = book.users.iter_mut().find(|u| u.id == user.id) {
+            u.recovery = hashes;
+        }
+    });
+    Json(json!({ "recovery": codes })).into_response()
 }
 
 async fn sessions(headers: HeaderMap) -> Response {
@@ -610,6 +651,7 @@ async fn edit_user(Path(id): Path<String>, Json(body): Json<UserEdit>) -> Respon
         if let Some(h) = hashed {
             user.hash = h;
             user.totp = None;
+            user.recovery.clear();
         }
         Ok(())
     });

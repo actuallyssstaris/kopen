@@ -67,6 +67,51 @@ pub fn uri(secret: &str, username: &str) -> String {
     format!("otpauth://totp/kOpen:{username}?secret={secret}&issuer=kOpen&digits=6&period=30")
 }
 
+
+/// QR code of the otpauth link as a small SVG.
+pub fn qr_svg(text: &str) -> String {
+    use qrcodegen::{QrCode, QrCodeEcc};
+    let Ok(qr) = QrCode::encode_text(text, QrCodeEcc::Medium) else {
+        return String::new();
+    };
+    let size = qr.size();
+    let border = 2;
+    let mut path = String::new();
+    for y in 0..size {
+        for x in 0..size {
+            if qr.get_module(x, y) {
+                path.push_str(&format!("M{},{}h1v1h-1z", x + border, y + border));
+            }
+        }
+    }
+    let full = size + border * 2;
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {full} {full}\" shape-rendering=\"crispEdges\"><rect width=\"100%\" height=\"100%\" fill=\"#fff\"/><path d=\"{path}\" fill=\"#000\"/></svg>"
+    )
+}
+
+/// Ten one-time codes like "k7f2-9qd4". Returns (shown, stored hashes).
+pub fn recovery_codes() -> (Vec<String>, Vec<String>) {
+    const CHARS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+    let codes: Vec<String> = (0..10)
+        .map(|_| {
+            let raw: String = super::random_bytes(8)
+                .iter()
+                .map(|b| CHARS[*b as usize % CHARS.len()] as char)
+                .collect();
+            format!("{}-{}", &raw[..4], &raw[4..])
+        })
+        .collect();
+    let hashes = codes.iter().map(|c| digest(c)).collect();
+    (codes, hashes)
+}
+
+pub fn digest(code: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let clean: String = code.trim().to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    Sha256::digest(clean.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +123,14 @@ mod tests {
         assert_eq!(secret, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
         assert!(check(&secret, "287082", 59));
         assert!(!check(&secret, "287083", 59));
+    }
+
+    #[test]
+    fn recovery() {
+        let (codes, hashes) = recovery_codes();
+        assert_eq!(codes.len(), 10);
+        assert_eq!(digest(&codes[0].to_uppercase()), hashes[0]);
+        assert!(qr_svg("otpauth://totp/x").starts_with("<svg"));
     }
 
     #[test]

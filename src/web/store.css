@@ -292,3 +292,5 @@ textarea { min-height: 140px; resize: vertical; }
 .radio { display: flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 8px 0; font-weight: 500; cursor: pointer; }
 .radio input { width: 18px; height: 18px; flex: none; margin: 0; padding: 0; accent-color: var(--red); }
 .panel h2.sub { margin-top: 20px; font-size: 18px; }
+.qr { display: block; margin: 12px 0; border-radius: 12px; background: #fff; padding: 6px; }
+.codes { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 32px; padding-left: 20px; margin: 12px 0 18px; }

@@ -481,7 +481,14 @@ async function account() {
 function totpBox(me) {
   const box = app.querySelector("[data-totp]");
   if (me.totp) {
-    box.innerHTML = `<p class="muted">On. Sign-in asks for a code from your authenticator app.</p><button class="btn" data-off>Turn off</button>`;
+    box.innerHTML = `<p class="muted">On. Sign-in asks for a code from your authenticator app. ${plural(me.recovery_left ?? 0, "recovery code")} left.</p><div class="hero-actions"><button class="btn" data-codes>New recovery codes</button><button class="btn" data-off>Turn off</button></div>`;
+    box.querySelector("[data-codes]").onclick = async () => {
+      const password = prompt("Your old recovery codes stop working.
+
+Your password:");
+      if (!password) return;
+      try { const r = await send("POST", "/api/me/recovery", { password }); me.recovery_left = r.recovery.length; showCodes(box, r.recovery, me); } catch (e) { toast(e.message); }
+    };
     box.querySelector("[data-off]").onclick = async () => {
       const password = prompt("Your password:");
       if (!password) return;
@@ -494,12 +501,13 @@ function totpBox(me) {
     let s;
     try { s = await send("POST", "/api/me/totp"); } catch (e) { return toast(e.message); }
     box.innerHTML = `
-      <p class="muted">Add this key to your app, or open the link on your phone. Then type the code it shows.</p>
+      <p class="muted">Scan this with your authenticator app, or type the key. Then enter the code it shows.</p>
+      <img class="qr" src="data:image/svg+xml;base64,${btoa(s.qr)}" alt="QR code for your authenticator app" width="180" height="180">
       <div class="copy"><code>${esc(s.secret.match(/.{1,4}/g).join(" "))}</code><a class="btn" href="${esc(s.uri)}">Open in app</a></div>
       <form data-confirm><label class="field"><span>Code</span><input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button class="btn primary">Turn on</button></form>`;
     box.querySelector("[data-confirm]").onsubmit = async (e) => {
       e.preventDefault();
-      try { await send("PUT", "/api/me/totp", { code: new FormData(e.target).get("code") }); me.totp = true; totpBox(me); toast("Two-step sign-in is on"); } catch (e) { toast(e.message); }
+      try { const r = await send("PUT", "/api/me/totp", { code: new FormData(e.target).get("code") }); me.totp = true; me.recovery_left = r.recovery.length; showCodes(box, r.recovery, me); } catch (e) { toast(e.message); }
     };
   };
 }
@@ -794,3 +802,12 @@ function collectionBox(b) {
 
 if (document.body.dataset.admin) document.querySelectorAll("[data-admin-only]").forEach((el) => (el.hidden = false));
 send("GET", "/api/uploads").then((u) => { if (!u.can_upload) document.querySelector(".btn.add").hidden = true; }).catch(() => {});
+
+function showCodes(box, codes, me) {
+  box.innerHTML = `
+    <p><b>Save these recovery codes.</b> Each one signs you in once if you lose your phone. They won't be shown again.</p>
+    <ol class="codes">${codes.map((c) => `<li><code>${esc(c)}</code></li>`).join("")}</ol>
+    <div class="hero-actions"><button class="btn" data-copy-codes>Copy</button><button class="btn primary" data-done>I saved them</button></div>`;
+  box.querySelector("[data-copy-codes]").onclick = () => navigator.clipboard?.writeText(codes.join("\n")).then(() => toast("Copied"));
+  box.querySelector("[data-done]").onclick = () => totpBox(me);
+}

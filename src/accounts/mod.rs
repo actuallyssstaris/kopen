@@ -47,6 +47,9 @@ pub struct User {
     pub hash: String,
     #[serde(default)]
     pub totp: Option<String>,
+    /// sha256 of unused 2FA recovery codes.
+    #[serde(default)]
+    pub recovery: Vec<String>,
     pub token: String,
     #[serde(default)]
     pub disabled: bool,
@@ -159,6 +162,7 @@ fn book() -> &'static Mutex<Book> {
                 role: Role::Admin,
                 hash: hash(&key).unwrap_or_default(),
                 totp: None,
+                recovery: Vec::new(),
                 token: key,
                 disabled: false,
                 logins: Vec::new(),

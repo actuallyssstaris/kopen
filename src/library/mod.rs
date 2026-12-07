@@ -2,6 +2,7 @@ pub mod endpoints;
 pub mod backup;
 pub mod edits;
 pub mod epub;
+pub mod fulltext;
 pub mod models;
 pub mod owners;
 pub mod progress;

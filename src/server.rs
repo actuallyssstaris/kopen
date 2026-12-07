@@ -60,6 +60,7 @@ pub async fn start_server() {
         .merge(web::create_web_router().layer(CompressionLayer::new()))
         .merge(crate::library::edits::router())
         .merge(crate::library::backup::router())
+        .merge(crate::library::fulltext::router())
         .merge(crate::library::wishlist::router())
         .fallback(not_found)
         .layer(middleware::from_fn(security_headers))

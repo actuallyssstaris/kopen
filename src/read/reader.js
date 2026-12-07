@@ -147,8 +147,8 @@ function typeset(doc) {
     body {
       margin: 0; padding: ${pad}px; width: ${width}px; height: ${height}px; box-sizing: border-box;
       column-width: ${column}px; column-gap: ${GAP}px; column-fill: auto;
-      font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-      font-size: 1.05rem; line-height: 1.62; hyphens: auto;
+      font-family: ${prefs.font === 'sans' ? 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' : '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif'};
+      font-size: ${(1.05 * prefs.size).toFixed(3)}rem; line-height: ${prefs.spacing}; hyphens: auto;
       text-align: ${narrow ? 'start' : 'justify'}; text-indent: 0;
       background: transparent; color: inherit; overflow: visible; cursor: pointer;
       transition: transform .18s cubic-bezier(.2,.7,.3,1);
@@ -943,3 +943,45 @@ document.addEventListener('visibilitychange', () => {
 });
 
 start();
+
+// Text settings, kept on this device.
+
+const PREFS_KEY = 'kopen:reader';
+var prefs = Object.assign({ size: 1, font: 'serif', spacing: 1.62, theme: '' }, (() => {
+  try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch { return {}; }
+})());
+
+const settings = document.getElementById('settings');
+const aa = document.getElementById('aa');
+
+function applyPrefs() {
+  document.body.classList.remove('theme-light', 'theme-sepia', 'theme-dark');
+  if (prefs.theme) document.body.classList.add(`theme-${prefs.theme}`);
+  document.getElementById('size-now').textContent = `${Math.round(prefs.size * 100)}%`;
+  settings.querySelectorAll('[data-font]').forEach((b) => b.classList.toggle('on', b.dataset.font === prefs.font));
+  settings.querySelectorAll('[data-spacing]').forEach((b) => b.classList.toggle('on', Number(b.dataset.spacing) === prefs.spacing));
+  settings.querySelectorAll('[data-theme]').forEach((b) => b.classList.toggle('on', b.dataset.theme === prefs.theme));
+}
+
+function setPref(change) {
+  Object.assign(prefs, change);
+  prefs.size = Math.min(2, Math.max(0.7, Math.round(prefs.size * 10) / 10));
+  localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  applyPrefs();
+  reflow();
+}
+
+aa.addEventListener('click', () => {
+  settings.hidden = !settings.hidden;
+  aa.setAttribute('aria-expanded', String(!settings.hidden));
+});
+settings.addEventListener('click', (event) => {
+  const b = event.target.closest('button');
+  if (!b) return;
+  if (b.dataset.close !== undefined) { settings.hidden = true; aa.setAttribute('aria-expanded', 'false'); }
+  else if (b.dataset.size) setPref({ size: prefs.size + Number(b.dataset.size) * 0.1 });
+  else if (b.dataset.font) setPref({ font: b.dataset.font });
+  else if (b.dataset.spacing) setPref({ spacing: Number(b.dataset.spacing) });
+  else if (b.dataset.theme !== undefined) setPref({ theme: b.dataset.theme });
+});
+applyPrefs();

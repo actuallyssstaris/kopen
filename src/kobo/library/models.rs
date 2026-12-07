@@ -94,8 +94,8 @@ impl ReadingState {
             PriorityTimestamp: modified.clone(),
             Statistics: ReadingStatistics {
                 LastModified: modified.clone(),
-                RemainingTimeMinutes: 0,
-                SpentReadingMinutes: 0,
+                RemainingTimeMinutes: progress.remaining,
+                SpentReadingMinutes: progress.minutes,
             },
             StatusInfo: StatusInfo {
                 LastModified: modified,

@@ -130,6 +130,8 @@ async fn handle_book_state(
     let chapter_percent = number("/CurrentBookmark/ContentSourceProgressPercent");
     let span = text("/CurrentBookmark/Location/Value").to_string();
     let status = text("/StatusInfo/Status").to_string();
+    let minutes = number("/Statistics/SpentReadingMinutes").map(|m| m as u32);
+    let remaining = number("/Statistics/RemainingTimeMinutes").map(|m| m as u32);
 
     let log_chapter = chapter.clone();
     let log_span = span.clone();
@@ -154,7 +156,12 @@ async fn handle_book_state(
                 ..Default::default()
             };
 
-            progress::merge(stored, incoming)
+            let before = stored.clone().unwrap_or_default();
+            let mut merged = progress::merge(stored, incoming);
+            merged.minutes = minutes.unwrap_or(0).max(before.minutes);
+            merged.remaining = remaining.unwrap_or(before.remaining);
+            merged.first = if before.first > 0 { before.first } else if merged.percent > 0.0 { progress::now() } else { 0 };
+            merged
         })
     })
     .await;

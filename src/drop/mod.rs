@@ -59,6 +59,7 @@ pub fn create_drop_router(prefix: &str) -> Router<Arc<Mutex<LibraryState>>> {
     Router::new()
         .route("/drop", get(drop_page))
         .route("/upload", post(upload))
+        .route("/share", post(share))
         .route("/style.css", get(style))
         .route("/page.css", get(page_style))
         .route("/app.js", get(app_js))
@@ -95,6 +96,19 @@ async fn upload(
     }
 
     receive(library, multipart, "/drop").await
+}
+
+/// Files shared from a phone through the installed web app.
+async fn share(
+    State(library): State<Arc<Mutex<LibraryState>>>,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> Response {
+    if !authorised(&headers) {
+        return Redirect::to("/").into_response();
+    }
+
+    receive(library, multipart, "/store/add").await
 }
 
 async fn page_upload(

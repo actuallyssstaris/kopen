@@ -473,6 +473,12 @@ pub async fn refresh(library: Arc<Mutex<LibraryState>>) {
 
     tracing::info!("library refreshed: {} books", count);
 
+    let to_index = {
+        let state = library.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(&state.books)
+    };
+    tokio::task::spawn_blocking(move || crate::library::fulltext::index(&to_index));
+
     if let Some(kept) = kept {
         tokio::task::spawn_blocking(move || {
             let removed = crate::library::progress::prune(&prune_path, &kept);

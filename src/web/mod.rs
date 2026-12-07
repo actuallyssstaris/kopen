@@ -85,6 +85,10 @@ struct Item {
     private: bool,
     editable: bool,
     cover_v: u64,
+    minutes: u32,
+    remaining: u32,
+    first: u64,
+    last: u64,
 }
 
 async fn books(State(library): State<Arc<Mutex<LibraryState>>>, headers: HeaderMap) -> Response {
@@ -132,6 +136,10 @@ async fn books(State(library): State<Arc<Mutex<LibraryState>>>, headers: HeaderM
                     .unwrap_or(0),
                 percent,
                 status,
+                minutes: state.map(|s| s.minutes).unwrap_or(0),
+                remaining: state.map(|s| s.remaining).unwrap_or(0),
+                first: state.map(|s| s.first).unwrap_or(0),
+                last: state.map(|s| s.updated).unwrap_or(0),
                 rating: review.rating,
                 review_title: review.title,
                 review_body: review.body,

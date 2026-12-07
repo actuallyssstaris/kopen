@@ -237,6 +237,10 @@ pub fn same_origin(request: &Request) -> bool {
     {
         return false;
     }
+    // "none" means the person did it themselves (typed, bookmarked, shared to the app).
+    if headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) == Some("none") {
+        return true;
+    }
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
         return true;
     };

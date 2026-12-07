@@ -31,6 +31,14 @@ pub struct Progress {
     pub started: u32,
     pub span: String,
     pub updated: u64,
+    /// Minutes spent reading and left, as the Kobo reports them.
+    #[serde(default)]
+    pub minutes: u32,
+    #[serde(default)]
+    pub remaining: u32,
+    /// When the book was first opened.
+    #[serde(default)]
+    pub first: u64,
 }
 
 pub fn now() -> u64 {

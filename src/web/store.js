@@ -115,6 +115,7 @@ function home() {
     heroHtml +
     shelf("Continue reading", reading.slice(1), "/store/library?status=reading") +
     shelf("Recently added", recent, "/store/library?sort=added") +
+    because() +
     shelf("Your top rated", rated, "/store/library?sort=rating") +
     series.map((l) => shelf(l[0].series.name, l.sort(sorters.series), `/store/series/${enc(l[0].series.id)}`)).join("") +
     shelf("Not started", books.filter((b) => b.status === "unread"), "/store/library?status=unread") +
@@ -209,6 +210,7 @@ function search(params) {
   document.querySelector(".search input").value = q;
   title(q || "Search");
   list(q ? `“${q}”` : "All books", q ? books.filter((b) => matches(b, q)) : books, params, "/store/search");
+  if (q.trim().length >= 3) insideBooks(q.trim());
 }
 
 function seriesIndex() {
@@ -277,6 +279,7 @@ function book(id) {
         ${b.status === "reading" ? `<progress class="meter" max="100" value="${pct(b)}"></progress>` : ""}
         ${b.drm ? `<span class="badge">Kobo only</span><p class="muted">This book has DRM. It opens on your Kobo, not in the browser.</p>` : `<a class="btn primary block" href="/read/${enc(b.id)}">${b.status === "reading" ? "Continue reading" : "Read now"}</a>`}
         <a class="btn block" href="/${KEY}/download/${enc(b.id)}/${enc(b.format)}/${enc(file)}" download>Download ${esc(b.format)}</a>
+        ${nextInSeries(b) ? `<a class="btn block" href="/store/book/${enc(nextInSeries(b).id)}">Next in series: ${esc(nextInSeries(b).title)}</a>` : ""}
         <p class="muted">Sync your Kobo to get it in My Books.</p>
       </aside>
     </div>
@@ -288,6 +291,10 @@ function book(id) {
         <div><b>${esc(b.format)}</b><span>Format</span></div>
         <div><b>${b.status === "reading" ? pct(b) + "%" : STATE[b.status]}</b><span>Progress</span></div>
         <div><b>${when(b.added)}</b><span>Added</span></div>
+        ${b.minutes ? `<div><b>${hours(b.minutes)}</b><span>Time reading</span></div>` : ""}
+        ${b.remaining && b.status === "reading" ? `<div><b>${hours(b.remaining)}</b><span>Left to read</span></div>` : ""}
+        ${b.first ? `<div><b>${when(b.first)}</b><span>Started</span></div>` : ""}
+        ${b.last && b.status !== "unread" ? `<div><b>${when(b.last)}</b><span>Last read</span></div>` : ""}
       </div>
       <details class="fold" open><summary>Book details</summary>
         <table class="facts">
@@ -303,6 +310,7 @@ function book(id) {
 
     ${shelf("In this series", others, b.series ? `/store/series/${enc(b.series.id)}` : "")}
     ${shelf(`More by ${b.author}`, more, `/store/author/${enc(b.author)}`)}
+    ${shelf("You might also like", similar(b), "")}
 
     <section class="panel in-collections"><h2>Collections</h2><div data-collections></div></section>
 
@@ -590,6 +598,8 @@ async function admin() {
 
 async function add() {
   title("Add books");
+  const shared = new URL(location.href).searchParams.get("status");
+  if (shared) { toast(shared.split(",").every((s) => s === "ok" || s === "queued") ? "Book received" : "Some files were not added"); history.replaceState(null, "", "/store/add"); }
   const up = await send("GET", "/api/uploads").catch(() => ({ can_upload: false, pending: [] }));
   if (!up.can_upload) {
     app.innerHTML = `<div class="page-head"><h1>Add books</h1></div><p class="muted">Only admins add books on this server.</p>`;
@@ -919,4 +929,81 @@ async function wishlist() {
     }));
   };
   draw();
+}
+
+// search inside books
+
+async function insideBooks(q) {
+  const box = document.createElement("section");
+  box.className = "panel inside";
+  box.innerHTML = `<h2>Inside books</h2><p class="muted">Searching the text…</p>`;
+  app.append(box);
+  let hits;
+  try { hits = await send("GET", `/api/search/text?q=${enc(q)}`); } catch { box.remove(); return; }
+  if (!box.isConnected) return;
+  const shown = hits.filter((h) => byId(h.id));
+  if (!shown.length) { box.innerHTML = `<h2>Inside books</h2><p class="muted">No book mentions “${esc(q)}”.</p>`; return; }
+  box.innerHTML = `<h2>Inside books</h2>` + shown.map((h) => {
+    const b = byId(h.id);
+    return `<a class="line hit" href="/store/book/${enc(b.id)}"><img src="${cover(b.id, 68, 100)}" alt=""><span><b>${esc(b.title)}</b> <em class="muted">${esc(b.author)} · ${h.count} ${h.count === 1 ? "match" : "matches"}${h.count >= 999 ? "+" : ""}</em><br><span class="snip">${esc(h.before)}<mark>${esc(h.match)}</mark>${esc(h.after)}</span></span></a>`;
+  }).join("");
+}
+
+// recommendations
+
+const hours = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + " min" : ""}`.trim() : `${m} min`);
+
+function nextInSeries(b) {
+  if (!b.series) return null;
+  return books
+    .filter((x) => x.series?.id === b.series.id && x.series.number > b.series.number)
+    .sort((x, y) => x.series.number - y.series.number)[0] || null;
+}
+
+const STOP = new Set("the and for with that this from into your have will they their what when where which while about after before there these those then than were been being book books novel story stories one two les des une dans pour avec sur par qui que est son ses aux du de la le et en un il elle".split(" "));
+
+function words(b) {
+  if (!words.cache) words.cache = new Map();
+  if (!words.cache.has(b.id)) {
+    const text = `${b.title} ${strip(b.description)}`.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+    words.cache.set(b.id, new Set(text.split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !STOP.has(w))));
+  }
+  return words.cache.get(b.id);
+}
+
+// Books close to this one: same series, same author, shared collections and
+// shared uncommon words in the description. Unread books first.
+function similar(b, limit = 12) {
+  const mine = words(b);
+  const shelvesOf = (id) => shelves.filter((s) => s.items.includes(id)).map((s) => s.id);
+  const myShelves = new Set(shelvesOf(b.id));
+  const counts = new Map();
+  for (const x of books) for (const w of words(x)) counts.set(w, (counts.get(w) || 0) + 1);
+  return books
+    .filter((x) => x.id !== b.id)
+    .map((x) => {
+      let score = 0;
+      if (b.series && x.series?.id === b.series.id) score += 4;
+      if (x.author === b.author) score += 3;
+      score += shelvesOf(x.id).filter((s) => myShelves.has(s)).length * 2;
+      for (const w of words(x)) if (mine.has(w)) score += 1 / Math.log2(1 + (counts.get(w) || 1));
+      if (x.status === "finished") score *= 0.5;
+      return [score, x];
+    })
+    .filter(([s]) => s >= 1)
+    .sort((a, c) => c[0] - a[0])
+    .slice(0, limit)
+    .map(([, x]) => x);
+}
+
+function because() {
+  words.cache = null;
+  const liked = books
+    .filter((b) => b.status === "finished" || (b.rating ?? 0) >= 4 || b.status === "reading")
+    .sort((a, c) => (c.rating ?? 0) - (a.rating ?? 0) || c.last - a.last);
+  for (const b of liked.slice(0, 5)) {
+    const list = similar(b).filter((x) => x.status !== "finished");
+    if (list.length >= 2) return shelf(`Because you read ${b.title}`, list, "");
+  }
+  return "";
 }

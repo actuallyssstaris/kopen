@@ -1262,3 +1262,14 @@ body:has(.stack-dialog[open]) {
     animation: none;
   }
 }
+
+/* text settings */
+.reader-aa { font-family: Georgia, serif; }
+.reader-settings .set-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.reader-settings .set-row > span { width: 70px; opacity: .7; font-size: 14px; }
+.reader-settings .set-row button { border: 1px solid color-mix(in srgb, var(--foreground) 25%, transparent); background: transparent; color: inherit; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+.reader-settings .set-row button.on { background: var(--foreground); color: var(--background); }
+.reader-settings #size-now { min-width: 48px; text-align: center; font-weight: 600; }
+body.theme-light { --background: #ffffff; --foreground: #1a1a1a; background: #ffffff; color: #1a1a1a; }
+body.theme-sepia { --background: #f4ecd8; --foreground: #4b3a26; background: #f4ecd8; color: #4b3a26; }
+body.theme-dark { --background: #0c0c0d; --foreground: #e8e6e3; background: #0c0c0d; color: #e8e6e3; }

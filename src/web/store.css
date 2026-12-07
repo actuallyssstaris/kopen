@@ -308,3 +308,7 @@ textarea { min-height: 140px; resize: vertical; }
 .wish-find { display: flex; gap: 8px; margin-bottom: 8px; }
 .wish-find input { flex: 1; }
 .invite-email { min-width: 240px; }
+.inside .hit { justify-content: flex-start; gap: 12px; text-decoration: none; color: inherit; align-items: flex-start; }
+.inside .hit img { width: 40px; height: 60px; object-fit: cover; border-radius: 3px; flex: none; }
+.inside .snip { font-size: 14px; line-height: 1.5; opacity: .85; }
+.inside mark { background: #fde68a; color: #111; border-radius: 2px; padding: 0 1px; }

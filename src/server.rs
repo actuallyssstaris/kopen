@@ -9,7 +9,7 @@ use crate::{
     auth,
     drop,
     kobo::{self, create_kobo_router},
-    read,
+    read, web,
     library::{
         create_download_router,
         models::{refresh, LibraryState},
@@ -52,6 +52,7 @@ pub async fn start_server() {
         .merge(kobo::covers::create_cover_router(&format!("/{api_key}/covers")))
         .merge(drop::create_drop_router(&format!("/{api_key}")))
         .merge(read::create_read_router().layer(CompressionLayer::new()))
+        .merge(web::create_web_router().layer(CompressionLayer::new()))
         .fallback(not_found)
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(logging::log_request_response))

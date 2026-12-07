@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kopen</title>
+<link rel="icon" href="/favicon-32.png">
+<link rel="stylesheet" href="/store.css">
+</head>
+<body data-key="{{KEY}}">
+<header class="top">
+  <div class="wrap bar">
+    <a class="logo" href="/store">kopen</a>
+    <form class="search" action="/store/search" autocomplete="off">
+      <input name="q" type="search" placeholder="Search by title, author or series" aria-label="Search">
+      <button type="submit" aria-label="Search"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button>
+      <ul class="suggest" hidden></ul>
+    </form>
+    <nav class="links">
+      <a href="/store/search?status=reading">Reading</a>
+      <a href="/">My Books</a>
+      <a class="red" href="/drop">Add books</a>
+    </nav>
+  </div>
+</header>
+<main id="app" class="wrap"></main>
+<footer class="foot"><div class="wrap">kopen, your own Kobo cloud</div></footer>
+<div id="toast" role="status" hidden></div>
+<script src="/store.js" defer></script>
+</body>
+</html>

@@ -40,6 +40,7 @@ Press Sync.
 
 - Store tab shows your own books (search, lists, book pages)
 - Kobo purchases still sync
+- Web store at `/store`: shelves, search, book pages, ratings and reviews
 - Switch servers from a NickelMenu entry
 - Bookmarks and highlights
 - Collections

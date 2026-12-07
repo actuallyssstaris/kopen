@@ -102,6 +102,15 @@ pub fn rate(id: &str, rating: u8) {
     update(id, |review| review.rating = Some(rating.clamp(1, 5)));
 }
 
+// From the web page.
+pub fn set(id: &str, rating: Option<u8>, title: String, body: String) {
+    update(id, |review| {
+        review.rating = rating.filter(|&n| n > 0).map(|n| n.clamp(1, 5));
+        review.title = title.trim().to_string();
+        review.body = body.trim().to_string();
+    });
+}
+
 // Kobo's request body was never recorded, so take the usual field names.
 pub fn save(id: &str, body: &[u8]) {
     let value: Value = serde_json::from_slice(body).unwrap_or(Value::Null);

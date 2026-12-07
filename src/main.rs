@@ -4,6 +4,7 @@ mod kobo;
 mod library;
 mod read;
 mod server;
+mod web;
 
 use server::start_server;
 use std::{net::TcpStream, time::Duration};

@@ -948,7 +948,7 @@ async function borrowPage() {
     const libs = Object.fromEntries(d.libraries.map((l) => [l.id, l]));
     const loans = d.loans.length ? d.loans.map((l) => `<div class="line"><span><a href="/store/book/${enc(l.book.id)}"><b>${esc(l.book.title)}</b></a><br><em class="muted">${esc(l.book.author)} · ${esc(l.library)} · due ${when(l.due)} (${days(l.due)} days)</em></span><span class="actions">${l.renewable ? `<button class="btn" data-renew="${esc(l.id)}">Renew</button>` : ""}<button class="btn" data-return="${esc(l.id)}">Return</button></span></div>`).join("") : `<p class="muted">No loans.</p>`;
     const holds = d.holds.length ? d.holds.map((h) => `<div class="line"><span><b>${esc(h.book.title)}</b><br><em class="muted">${esc(h.library)} · #${h.place} in line</em></span><span class="actions"><button class="btn" data-cancel="${esc(h.id)}">Cancel</button></span></div>`).join("") : `<p class="muted">No holds.</p>`;
-    const cards = d.cards.length ? d.cards.map((c) => `<div class="line"><span><b>${esc(c.name)}</b>${c.label ? ` · ${esc(c.label)}` : ""}<br><em class="muted">${esc(KINDS[c.kind] ?? c.kind)}</em></span><span class="actions">${c.kind === "kopen" ? `<button class="btn primary" data-browse="${esc(c.id)}">Browse</button>` : `<a class="btn" href="${esc(c.url)}" target="_blank" rel="noopener">Open library</a>`}<button class="btn" data-uncard="${esc(c.id)}">Remove</button></span></div>`).join("") : `<p class="muted">No cards yet. Add one below.</p>`;
+    const cards = d.cards.length ? d.cards.map((c) => `<div class="line"><span><b>${esc(c.name)}</b>${c.label ? ` · ${esc(c.label)}` : ""}<br><em class="muted">${esc(KINDS[c.kind] ?? c.kind)}</em></span><span class="actions">${c.kind === "web" ? "" : `<button class="btn primary" data-browse="${esc(c.id)}">${c.kind === "overdrive" ? "Search" : "Browse"}</button>`}<a class="btn" href="${esc(c.url || "/store/borrow")}" target="_blank" rel="noopener">Library site</a><button class="btn" data-uncard="${esc(c.id)}">Remove</button></span></div>`).join("") : `<p class="muted">No cards yet. Add one below.</p>`;
     const options = d.libraries.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("");
     box.innerHTML = `<section class="panel"><h2>Loans</h2>${loans}</section>
       <section class="panel"><h2>Holds</h2>${holds}</section>
@@ -958,7 +958,7 @@ async function borrowPage() {
       <div data-catalog></div>
       ${d.admin ? `<section class="panel"><h2>Libraries</h2>${d.libraries.map((l) => `<div class="line"><span><b>${esc(l.name)}</b><br><em class="muted">${esc(KINDS[l.kind])}${l.kind === "kopen" ? ` · ${l.loan_days} days · ${l.max_loans} loans · ${l.max_holds} holds` : ` · ${esc(l.url)}`}</em></span><span class="actions"><button class="btn" data-unlib="${esc(l.id)}">Remove</button></span></div>`).join("")}
         <form class="lend-stack" data-lib><div class="lend-form"><input name="name" placeholder="Library name" required maxlength="120"><select name="kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
-        <div class="lend-form"><input name="url" placeholder="https://… (for libraries elsewhere)"><input name="loan_days" type="number" min="1" max="120" value="21" title="Loan days"><input name="max_loans" type="number" min="1" value="5" title="Loans per card"><input name="max_holds" type="number" min="0" value="5" title="Holds per card"></div>
+        <div class="lend-form"><input name="url" placeholder="https://… (for libraries elsewhere)"><input name="loan_days" type="number" min="1" max="120" value="21" title="Loan days"><input name="max_loans" type="number" min="1" value="5" title="Loans per card"><input name="max_holds" type="number" min="0" value="5" title="Holds per card"><input name="overdrive_id" placeholder="OverDrive library id (optional)"></div>
         <button class="btn primary">Add library</button></form></section>
         <section class="panel"><h2>Lend a book</h2><form class="lend-form" data-copies><select name="book">${books.filter((b) => !b.drm).map((b) => `<option value="${esc(b.id)}">${esc(b.title)}</option>`).join("")}</select><select name="library">${d.libraries.filter((l) => l.kind === "kopen").map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("")}</select><input name="copies" type="number" min="0" value="1" title="Copies (0 stops lending)"><button class="btn primary">Set copies</button></form><p class="muted small">Lent books leave everyone's shelf and come back as loans.</p><div data-staff></div></section>` : ""}`;
     const on = (sel, fn) => box.querySelectorAll(sel).forEach((b) => (b.onclick = async (e) => { e.preventDefault(); try { await fn(b); } catch (err) { toast(err.message || "Failed"); } draw(); }));
@@ -969,9 +969,9 @@ async function borrowPage() {
     on("[data-unlib]", async (b) => { if (confirm("Remove this library, its cards, loans and holds?")) await send("DELETE", `/api/lending/libraries/${enc(b.dataset.unlib)}`); });
     const submit = (sel, fn) => { const f = box.querySelector(sel); if (f) f.onsubmit = async (e) => { e.preventDefault(); try { await fn(f.elements); draw(); } catch (err) { toast(err.message || "Failed"); } }; };
     submit("[data-card]", (f) => send("POST", "/api/lending/cards", { library: f.library.value, label: f.label.value }));
-    submit("[data-lib]", (f) => send("POST", "/api/lending/libraries", { name: f.name.value, kind: f.kind.value, url: f.url.value, loan_days: +f.loan_days.value, max_loans: +f.max_loans.value, max_holds: +f.max_holds.value }));
+    submit("[data-lib]", (f) => send("POST", "/api/lending/libraries", { name: f.name.value, kind: f.kind.value, url: f.url.value, loan_days: +f.loan_days.value, max_loans: +f.max_loans.value, max_holds: +f.max_holds.value, overdrive_id: f.overdrive_id.value }));
     submit("[data-copies]", async (f) => { await send("POST", "/api/lending/copies", { book: f.book.value, library: f.library.value, copies: +f.copies.value }); toast("Saved"); });
-    box.querySelectorAll("[data-browse]").forEach((b) => (b.onclick = () => browse(d.cards.find((c) => c.id === b.dataset.browse), draw)));
+    box.querySelectorAll("[data-browse]").forEach((b) => (b.onclick = () => openCard(d.cards.find((c) => c.id === b.dataset.browse), draw)));
     if (d.admin) staffView(box.querySelector("[data-staff]"));
   };
   draw();
@@ -990,6 +990,53 @@ async function browse(card, redraw) {
       await redraw();
     } catch (err) { toast(err.message || "Failed"); }
   }));
+  shelf.scrollIntoView({ behavior: "smooth" });
+}
+
+function openCard(card, redraw) {
+  if (card.kind === "kopen") return browse(card, redraw);
+  if (card.kind === "opds") return opds(card);
+  if (card.kind === "overdrive") return odSearch(card);
+}
+
+async function opds(card, url, q) {
+  const shelf = app.querySelector("[data-catalog]");
+  shelf.innerHTML = `<section class="panel"><h2>${esc(card.name)}</h2><p class="muted">Loading…</p></section>`;
+  let f;
+  try { f = await send("GET", `/api/lending/opds?library=${enc(card.library)}${url ? `&url=${enc(url)}` : ""}${q ? `&q=${enc(q)}` : ""}`); }
+  catch (err) { shelf.innerHTML = `<section class="panel"><h2>${esc(card.name)}</h2><p class="muted">${esc(err.message || "Could not load.")}</p></section>`; return; }
+  const row = (e, i) => `<div class="line found">${e.cover ? `<img src="${esc(e.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}<span><b>${esc(e.title)}</b>${e.author ? `<br><em class="muted">${esc(e.author)}</em>` : ""}</span><span class="actions">${e.nav ? `<button class="btn" data-nav="${i}">Open</button>` : ""}${e.open ? `<button class="btn primary" data-free="${i}">Add free</button>` : ""}${e.borrow && !e.open ? `<a class="btn" href="${esc(e.borrow)}" target="_blank" rel="noopener">Borrow at library</a>` : ""}</span></div>`;
+  shelf.innerHTML = `<section class="panel"><h2>${esc(f.title)}</h2>${f.search ? `<form class="lend-form" data-q><input name="q" placeholder="Search this catalog"><button class="btn primary">Search</button></form>` : ""}
+    ${f.entries.length ? f.entries.map(row).join("") : `<p class="muted">Nothing here.</p>`}
+    ${f.next ? `<button class="btn" data-next>More</button>` : ""}</section>`;
+  shelf.querySelectorAll("[data-nav]").forEach((b) => (b.onclick = () => opds(card, f.entries[b.dataset.nav].nav)));
+  shelf.querySelector("[data-next]")?.addEventListener("click", () => opds(card, f.next));
+  const form = shelf.querySelector("[data-q]");
+  if (form) form.onsubmit = (e) => { e.preventDefault(); opds(card, f.url, form.elements.q.value); };
+  shelf.querySelectorAll("[data-free]").forEach((b) => (b.onclick = async () => {
+    const e = f.entries[b.dataset.free];
+    b.disabled = true; b.textContent = "Adding…";
+    try {
+      const r = await send("POST", "/api/lending/opds/get", { library: card.library, url: e.open, title: e.title });
+      const msg = { ok: "Added. Sync your Kobo.", converted: "Added. Sync your Kobo.", queued: "Sent for review", quota: "Not enough space left", forbidden: "You can't add books" }[r.status] ?? "Could not add";
+      toast(msg); b.textContent = r.status === "ok" || r.status === "converted" ? "Added" : "Add free"; b.disabled = r.status === "ok";
+    } catch (err) { toast(err.message || "Failed"); b.disabled = false; b.textContent = "Add free"; }
+  }));
+  shelf.scrollIntoView({ behavior: "smooth" });
+}
+
+function odSearch(card) {
+  const shelf = app.querySelector("[data-catalog]");
+  shelf.innerHTML = `<section class="panel"><h2>${esc(card.name)}</h2><form class="lend-form" data-q><input name="q" placeholder="Search this OverDrive library" required><button class="btn primary">Search</button></form><div data-od></div><p class="muted small">Loans from OverDrive libraries happen on their site, as they issue them.</p></section>`;
+  const form = shelf.querySelector("[data-q]");
+  const out = shelf.querySelector("[data-od]");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    let r;
+    try { r = await send("GET", `/api/lending/overdrive?library=${enc(card.library)}&q=${enc(form.elements.q.value)}`); } catch (err) { toast(err.message || "Failed"); return; }
+    if (!r.api) { window.open(r.link, "_blank", "noopener"); return; }
+    out.innerHTML = r.items.length ? r.items.map((x) => `<div class="line found">${x.cover ? `<img src="${esc(x.cover)}" alt="" referrerpolicy="no-referrer">` : ""}<span><b>${esc(x.title)}</b><br><em class="muted">${esc(x.author)}</em></span><span class="actions"><a class="btn" href="${esc(x.link)}" target="_blank" rel="noopener">Borrow at library</a></span></div>`).join("") : `<p class="muted">Nothing found. <a href="${esc(r.link)}" target="_blank" rel="noopener">Search on their site</a></p>`;
+  };
   shelf.scrollIntoView({ behavior: "smooth" });
 }
 

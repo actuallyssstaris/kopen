@@ -46,6 +46,9 @@ pub struct Library {
     pub loan_days: u64,
     pub max_loans: usize,
     pub max_holds: usize,
+    /// OverDrive library id, for the catalog API when partner keys are set.
+    #[serde(default)]
+    pub overdrive_id: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -168,6 +171,11 @@ impl Store {
         }
         changed
     }
+}
+
+/// A library by id.
+pub fn library(id: &str) -> Option<Library> {
+    store().library(id).cloned()
 }
 
 fn file() -> PathBuf {
@@ -305,6 +313,7 @@ fn book_json(library: &Lib, id: &str) -> serde_json::Value {
 fn library_json(l: &Library) -> serde_json::Value {
     json!({
         "id": l.id, "name": l.name, "kind": l.kind, "url": l.url,
+        "overdrive_id": l.overdrive_id,
         "loan_days": l.loan_days, "max_loans": l.max_loans, "max_holds": l.max_holds,
     })
 }
@@ -357,6 +366,7 @@ struct LibraryForm {
     loan_days: Option<u64>,
     max_loans: Option<usize>,
     max_holds: Option<usize>,
+    overdrive_id: Option<String>,
 }
 
 fn check_library(form: LibraryForm, id: String) -> Result<Library, Response> {
@@ -379,6 +389,7 @@ fn check_library(form: LibraryForm, id: String) -> Result<Library, Response> {
         loan_days: form.loan_days.unwrap_or(21).clamp(1, 120),
         max_loans: form.max_loans.unwrap_or(5).clamp(1, 100),
         max_holds: form.max_holds.unwrap_or(5).clamp(0, 100),
+        overdrive_id: form.overdrive_id.map(|s| s.trim().chars().take(40).collect()).filter(|s: &String| !s.is_empty()),
     })
 }
 
@@ -689,7 +700,7 @@ mod tests {
 
     fn lib() -> Library {
         Library { id: "L".into(), name: "Town".into(), kind: "kopen".into(), url: String::new(),
-            loan_days: 14, max_loans: 3, max_holds: 3 }
+            loan_days: 14, max_loans: 3, max_holds: 3, overdrive_id: None }
     }
 
     #[test]

@@ -650,3 +650,48 @@ fn folder_size(dir: &Path) -> u64 {
         .map(|entries| entries.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
         .unwrap_or(0)
 }
+
+/// Add a book fetched by the server (an open-access download) as if the
+/// current person had uploaded it: same rules, quota and review queue.
+pub(crate) async fn add_file(library: Arc<Mutex<LibraryState>>, bytes: Vec<u8>, name: &str) -> &'static str {
+    let queued = match crate::accounts::upload_mode() {
+        Some(crate::accounts::Upload::Direct) => false,
+        Some(crate::accounts::Upload::Queued) => true,
+        None => return "forbidden",
+    };
+    if let Some(limit) = crate::library::owners::quota() {
+        let me = crate::accounts::current().map(|w| w.id).unwrap_or_default();
+        if crate::library::owners::used_by(&me) + folder_size(&pending::folder_for_me()) + bytes.len() as u64 > limit {
+            return "quota";
+        }
+    }
+    let library_path = if queued {
+        let dir = pending::folder_for_me();
+        if tokio::fs::create_dir_all(&dir).await.is_err() {
+            return "write";
+        }
+        dir.to_string_lossy().into_owned()
+    } else {
+        library.lock().unwrap_or_else(|p| p.into_inner()).path.clone()
+    };
+    let work = WorkDir::new();
+    if tokio::fs::create_dir_all(work.path()).await.is_err() {
+        return "write";
+    }
+    let path = work.path().join("download");
+    if tokio::fs::write(&path, &bytes).await.is_err() {
+        return "write";
+    }
+    let part = Part { name: name.to_string(), path, size: bytes.len() as u64 };
+    let owner = (!queued).then(|| crate::accounts::current().map(|w| w.id)).flatten();
+    let code = store(&library_path, work.path(), part, kcc::DEFAULT_PROFILE, owner.as_deref()).await;
+    drop(work);
+    match code {
+        "ok" | "converted" if queued => "queued",
+        "ok" | "converted" => {
+            refresh(library).await;
+            code
+        }
+        other => other,
+    }
+}

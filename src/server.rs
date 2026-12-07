@@ -64,6 +64,7 @@ pub async fn start_server() {
         .merge(crate::library::fulltext::router())
         .merge(crate::library::wishlist::router())
         .merge(crate::library::lending::router())
+        .merge(crate::library::catalogs::router())
         .fallback(not_found)
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(logging::log_request_response))
@@ -220,7 +221,7 @@ async fn security_headers(
     response
 }
 
-const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://covers.openlibrary.org https://*.archive.org; \
+const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; \
      connect-src 'self'; form-action 'self'; base-uri 'none'; manifest-src 'self'; worker-src 'self'; \
      frame-ancestors 'none'";
 

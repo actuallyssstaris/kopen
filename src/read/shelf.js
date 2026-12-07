@@ -1,7 +1,8 @@
+for (const k of ['offline', 'progress']) { const old = localStorage.getItem('kobink:' + k); if (old !== null) { if (localStorage.getItem('kopen:' + k) === null) localStorage.setItem('kopen:' + k, old); localStorage.removeItem('kobink:' + k); } }
 let offline = {};
 
 try {
-  offline = JSON.parse(localStorage.getItem('kobink:offline')) || {};
+  offline = JSON.parse(localStorage.getItem('kopen:offline')) || {};
 } catch {}
 
 function bindImages(root) {
@@ -103,10 +104,10 @@ document.addEventListener('click', (event) => {
       if (!response.ok) throw new Error(String(response.status));
 
       try {
-        const pending = JSON.parse(localStorage.getItem('kobink:progress')) || {};
+        const pending = JSON.parse(localStorage.getItem('kopen:progress')) || {};
         if (pending[id]) {
           delete pending[id];
-          localStorage.setItem('kobink:progress', JSON.stringify(pending));
+          localStorage.setItem('kopen:progress', JSON.stringify(pending));
         }
       } catch {}
 

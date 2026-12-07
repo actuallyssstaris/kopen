@@ -1,3 +1,4 @@
+for (const k of ['offline', 'progress']) { const old = localStorage.getItem('kobink:' + k); if (old !== null) { if (localStorage.getItem('kopen:' + k) === null) localStorage.setItem('kopen:' + k, old); localStorage.removeItem('kobink:' + k); } }
 const book = document.body.dataset.book;
 const bar = document.querySelector('.reader-bar');
 const stage = document.getElementById('stage');
@@ -23,8 +24,8 @@ const GAP = 40;
 const PAD = 24;
 const SAVE_DELAY = 1200;
 const WAIT_DELAY = 400;
-const OFFLINE_KEY = 'kobink:offline';
-const QUEUE_KEY = 'kobink:progress';
+const OFFLINE_KEY = 'kopen:offline';
+const QUEUE_KEY = 'kopen:progress';
 const AHEAD = navigator.connection && navigator.connection.saveData ? 1 : 4;
 
 let manifest = null;
@@ -133,12 +134,12 @@ function typeset(doc) {
   const narrow = width < 480;
   const pad = narrow ? 20 : PAD;
   const column = Math.max(160, width - pad * 2);
-  const style = doc.getElementById('kobink-typeset') || doc.createElement('style');
+  const style = doc.getElementById('kopen-typeset') || doc.createElement('style');
   const theme = getComputedStyle(document.body);
 
   pitch = column + GAP;
 
-  style.id = 'kobink-typeset';
+  style.id = 'kopen-typeset';
   style.textContent = `
     html {
       height: ${height}px; overflow: hidden; cursor: pointer;

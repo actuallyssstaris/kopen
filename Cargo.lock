@@ -825,7 +825,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kobink"
+name = "kopen"
 version = "1.9.3"
 dependencies = [
  "argon2",

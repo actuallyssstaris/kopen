@@ -8,7 +8,7 @@ COPY Cargo.toml Cargo.lock ./
 # Dependencies get their own layer, so code changes skip rebuilding them.
 RUN mkdir src && echo "fn main() {}" > src/main.rs \
     && cargo build --release --locked \
-    && rm -rf src target/release/deps/kobink-* target/release/kobink*
+    && rm -rf src target/release/deps/kopen-* target/release/kopen*
 COPY src ./src
 RUN touch src/main.rs && cargo build --release --locked
 
@@ -27,7 +27,7 @@ RUN pip install --no-cache-dir --no-deps -r /tmp/requirements.txt \
     && find /usr/local/lib/python3.15 -name "__pycache__" -prune -exec rm -rf {} + \
     && rm -f /tmp/requirements.txt
 
-COPY --from=build /src/target/release/kobink /usr/local/bin/kobink
+COPY --from=build /src/target/release/kopen /usr/local/bin/kopen
 COPY --from=build /empty /library
 
 WORKDIR /app
@@ -39,13 +39,13 @@ ENV LIBRARY_PATH=/library \
 
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD ["/usr/local/bin/kobink", "--health"]
+    CMD ["/usr/local/bin/kopen", "--health"]
 
-ENTRYPOINT ["/usr/local/bin/kobink"]
+ENTRYPOINT ["/usr/local/bin/kopen"]
 
 FROM gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2 AS runtime
 
-COPY --from=build /src/target/release/kobink /usr/local/bin/kobink
+COPY --from=build /src/target/release/kopen /usr/local/bin/kopen
 COPY --from=build /empty /library
 
 WORKDIR /app
@@ -55,6 +55,6 @@ ENV LIBRARY_PATH=/library \
 
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-    CMD ["/usr/local/bin/kobink", "--health"]
+    CMD ["/usr/local/bin/kopen", "--health"]
 
-ENTRYPOINT ["/usr/local/bin/kobink"]
+ENTRYPOINT ["/usr/local/bin/kopen"]

@@ -17,7 +17,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--health") => std::process::exit(health()),
         Some("--version") | Some("-V") => {
-            println!("kobink {VERSION}");
+            println!("kopen {VERSION}");
             return;
         }
         _ => {}
@@ -39,7 +39,7 @@ fn health() -> i32 {
 async fn run() {
     tracing_subscriber::fmt().init();
 
-    info!("kobink {VERSION} says hello");
+    info!("kopen {VERSION} says hello");
 
     auth::log_endpoint();
     start_server().await

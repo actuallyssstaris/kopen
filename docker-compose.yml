@@ -1,10 +1,10 @@
 services:
-  kobink:
-    image: ghcr.io/tswh0/kobink:${KOBINK_TAG:-latest}
+  kopen:
+    image: ghcr.io/actuallyssstaris/kopen:${KOPEN_TAG:-latest}
     build:
       context: .
       target: ${KOBINK_TARGET:-runtime}
-    container_name: kobink
+    container_name: kopen
     restart: unless-stopped
     user: "${KOBINK_UID:-1000}:${KOBINK_GID:-1000}"
     read_only: true

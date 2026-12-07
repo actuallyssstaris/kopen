@@ -65,7 +65,7 @@ jobs:
 
       - name: kobo protocol smoke test
         env:
-          BIN: target/x86_64-unknown-linux-musl/ci/kobink
+          BIN: target/x86_64-unknown-linux-musl/ci/kopen
           API_KEY: smoketestkey123
           LIBRARY_PATH: /tmp/library
           PUBLIC_URL: http://127.0.0.1:3000

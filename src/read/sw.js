@@ -1,5 +1,5 @@
-const SHELL = "kopen-shell-v15";
-const BOOK = "kobink-book-";
+const SHELL = "kopen-shell-v16";
+const BOOK = "kopen-book-";
 const PRECACHE = [
   "/offline",
   "/icon-192.png?v=2",
@@ -40,7 +40,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key.startsWith("kobink") && key !== SHELL && !key.startsWith(BOOK))
+            .filter((key) => (key.startsWith("kopen") || key.startsWith("kobink")) && key !== SHELL && !key.startsWith(BOOK))
             .map((key) => caches.delete(key))
         )
       )
@@ -199,7 +199,7 @@ async function bookCache(id) {
     names = new Map();
 
     for (const key of await caches.keys()) {
-      const match = /^kobink-book-([0-9a-f-]{36})-(.+)$/.exec(key);
+      const match = /^kopen-book-([0-9a-f-]{36})-(.+)$/.exec(key);
       if (match) names.set(match[1], key);
     }
   }

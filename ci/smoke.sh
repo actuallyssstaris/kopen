@@ -4,9 +4,9 @@ set -Eeuo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BASE=${PUBLIC_URL:-http://127.0.0.1:3000}
 KEY=${API_KEY:-smoketestkey123}
-LIB=${LIBRARY_PATH:-/tmp/kobink-smoke/library}
-COVERS=${COVER_CACHE_DIR:-/tmp/kobink-smoke/covers}
-BIN=${BIN:-./target/release/kobink}
+LIB=${LIBRARY_PATH:-/tmp/kopen-smoke/library}
+COVERS=${COVER_CACHE_DIR:-/tmp/kopen-smoke/covers}
+BIN=${BIN:-./target/release/kopen}
 
 WORK=$(mktemp -d)
 LOG=$WORK/server.log
@@ -115,13 +115,13 @@ section "fixtures"
 python3 "$DIR/fixtures.py" "$LIB"
 python3 "$DIR/fixtures.py" --manga "$WORK/manga"
 
-mkdir -p "$LIB/.kobink-trash/1000"
+mkdir -p "$LIB/.kopen-trash/1000"
 printf old > "$COVERS/old-149x223.jpg"
 printf fresh > "$COVERS/fresh-149x223.jpg"
-printf gone > "$LIB/.kobink-trash/gone.epub"
-printf keep > "$LIB/.kobink-trash/keep.epub"
-printf legacy > "$LIB/.kobink-trash/1000/legacy.epub"
-touch -d '60 days ago' "$COVERS/old-149x223.jpg" "$LIB/.kobink-trash/gone.epub" "$LIB/.kobink-trash/1000/legacy.epub"
+printf gone > "$LIB/.kopen-trash/gone.epub"
+printf keep > "$LIB/.kopen-trash/keep.epub"
+printf legacy > "$LIB/.kopen-trash/1000/legacy.epub"
+touch -d '60 days ago' "$COVERS/old-149x223.jpg" "$LIB/.kopen-trash/gone.epub" "$LIB/.kopen-trash/1000/legacy.epub"
 
 cat > "$WORK/kcc-c2e" <<'STUB'
 #!/bin/sh
@@ -170,7 +170,7 @@ else
 fi
 
 version=$("$BIN" --version)
-[[ $version =~ ^kobink\ [0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version: unexpected '$version'"
+[[ $version =~ ^kopen\ [0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version: unexpected '$version'"
 say "version" "$version"
 grep -q "says hello" "$LOG" || fail "startup log has no hello line"
 grep -q "kcc: found" "$LOG" || fail "startup log does not report kcc as found"
@@ -185,10 +185,10 @@ done
 grep -q "retention: covers after 30 days, trash after 30 days" "$LOG" ||
     fail "the sweep does not say what its policy is"
 [ ! -f "$COVERS/old-149x223.jpg" ] || fail "an expired cover survived the sweep"
-[ ! -f "$LIB/.kobink-trash/gone.epub" ] || fail "an expired trash entry survived the sweep"
-[ ! -d "$LIB/.kobink-trash/1000" ] || fail "an expired trash directory survived the sweep"
+[ ! -f "$LIB/.kopen-trash/gone.epub" ] || fail "an expired trash entry survived the sweep"
+[ ! -d "$LIB/.kopen-trash/1000" ] || fail "an expired trash directory survived the sweep"
 [ -f "$COVERS/fresh-149x223.jpg" ] || fail "the sweep removed a fresh cover"
-[ -f "$LIB/.kobink-trash/keep.epub" ] || fail "the sweep removed a fresh trash entry"
+[ -f "$LIB/.kopen-trash/keep.epub" ] || fail "the sweep removed a fresh trash entry"
 say "retention" "expired removed, fresh kept"
 
 section "auth"
@@ -389,15 +389,15 @@ check "progress without a cookie" "$(status -X PUT -H 'content-type: application
 check "progress write" "$(status -X PUT -b "$jar" -H 'content-type: application/json' \
     -d "{\"percent\":33.3,\"chapter\":\"$href\",\"chapter_percent\":10,\"page\":0,\"status\":\"Reading\"}" \
     "$BASE/read/$book/progress")" 204
-json "progress stored" "$(cat "$LIB/.kobink-progress/$book.json")" '.percent == 33.3' true
-[ -f "$LIB/.kobink-progress/$book.json" ] || fail "progress is not kept in .kobink-progress"
+json "progress stored" "$(cat "$LIB/.kopen-progress/$book.json")" '.percent == 33.3' true
+[ -f "$LIB/.kopen-progress/$book.json" ] || fail "progress is not kept in .kopen-progress"
 json "state to the device" "$(curl -s "$(api "/kobo/v1/library/$book/state")")" \
     '.ReadingStates[0].CurrentBookmark.ProgressPercent' 33.3
 
 check "device state" "$(status -X PUT -H 'content-type: application/json' \
     -d '{"ReadingStates":[{"CurrentBookmark":{"ProgressPercent":66.6,"ContentSourceProgressPercent":20,"Location":{"Source":"OEBPS/chapter1.xhtml","Type":"KoboSpan","Value":"kobo.2.1"}},"StatusInfo":{"Status":"Reading"}}]}' \
     "$(api "/kobo/v1/library/$book/state")")" 200
-json "device state stored" "$(cat "$LIB/.kobink-progress/$book.json")" '.percent' 66.6
+json "device state stored" "$(cat "$LIB/.kopen-progress/$book.json")" '.percent' 66.6
 
 token=$(curl -s -D - -o /dev/null "$(api /kobo/v1/library/sync)" | tr -d '\r' | sed -n 's/^x-kobo-synctoken: //p')
 status -X PUT -b "$jar" -H 'content-type: application/json' \
@@ -418,7 +418,7 @@ check "manifest type" "$(header content-type "$BASE/manifest.webmanifest")" "app
 check "service worker" "$(status "$BASE/sw.js")" 200
 check "service worker type" "$(header content-type "$BASE/sw.js")" "text/javascript;"
 body=$(curl -s "$BASE/sw.js")
-[[ $body == *"kobink-book-"* ]] || fail "the worker has no per-book cache"
+[[ $body == *"kopen-book-"* ]] || fail "the worker has no per-book cache"
 [[ $body == *"offline-save"* ]] || fail "the worker takes no offline save"
 check "icon 192" "$(status "$BASE/icon-192.png")" 200
 check "icon 512" "$(status "$BASE/icon-512.png")" 200
@@ -446,18 +446,18 @@ row=$(grep "data-book=\"$second\"" <<< "$shelf")
 status -X PUT -H 'content-type: application/json' \
     -d '{"ReadingStates":[{"CurrentBookmark":{"ProgressPercent":15,"ContentSourceProgressPercent":5,"Location":{"Source":"a","Type":"KoboSpan","Value":""}},"StatusInfo":{"Status":"Reading"}}]}' \
     "$(api "/kobo/v1/library/$second/state")" > /dev/null
-json "a later but shorter position loses" "$(cat "$LIB/.kobink-progress/$second.json")" '.percent == 40' true
+json "a later but shorter position loses" "$(cat "$LIB/.kopen-progress/$second.json")" '.percent == 40' true
 
 status -X PUT -H 'content-type: application/json' \
     -d '{"ReadingStates":[{"CurrentBookmark":{"ProgressPercent":55,"ContentSourceProgressPercent":5,"Location":{"Source":"a","Type":"KoboSpan","Value":""}},"StatusInfo":{"Status":"Reading"}}]}' \
     "$(api "/kobo/v1/library/$second/state")" > /dev/null
-json "a further position wins" "$(cat "$LIB/.kobink-progress/$second.json")" '.percent == 55' true
+json "a further position wins" "$(cat "$LIB/.kopen-progress/$second.json")" '.percent == 55' true
 
 status -X PUT -H 'content-type: application/json' \
     -d '{"ReadingStates":[{"CurrentBookmark":{"ProgressPercent":0,"ContentSourceProgressPercent":0,"Location":{"Source":"a","Type":"KoboSpan","Value":""}},"StatusInfo":{"Status":"ReadyToRead"}}]}' \
     "$(api "/kobo/v1/library/$second/state")" > /dev/null
-json "unread resets the position" "$(cat "$LIB/.kobink-progress/$second.json")" '.percent == 0' true
-json "unread resets the status" "$(cat "$LIB/.kobink-progress/$second.json")" '.status == "ReadyToRead"' true
+json "unread resets the position" "$(cat "$LIB/.kopen-progress/$second.json")" '.percent == 0' true
+json "unread resets the status" "$(cat "$LIB/.kopen-progress/$second.json")" '.status == "ReadyToRead"' true
 
 shelf=$(curl -s -b "$jar" "$BASE/shelf")
 first=$(grep -o 'href="/read/[0-9a-f-]\{36\}"' <<< "$shelf" | sed 's#href="/read/##; s#"##' | sed -n 1p)
@@ -468,7 +468,7 @@ row=$(grep "data-book=\"$second\"" <<< "$shelf")
 status -X PUT -H 'content-type: application/json' \
     -d '{"ReadingStates":[{"CurrentBookmark":{"ProgressPercent":12,"ContentSourceProgressPercent":5,"Location":{"Source":"a","Type":"KoboSpan","Value":""}},"StatusInfo":{"Status":"Finished"}}]}' \
     "$(api "/kobo/v1/library/$second/state")" > /dev/null
-json "finished is 100%" "$(cat "$LIB/.kobink-progress/$second.json")" '.percent == 100' true
+json "finished is 100%" "$(cat "$LIB/.kopen-progress/$second.json")" '.percent == 100' true
 shelf=$(curl -s -b "$jar" "$BASE/shelf")
 row=$(grep "data-book=\"$second\"" <<< "$shelf")
 [[ $row == *'data-action="unread"'* && $row != *'data-action="read"'* ]] || fail "finished book should only show the unread cover button"
@@ -500,10 +500,10 @@ status -X PUT -b "$jar" -H 'content-type: application/json' \
 check "delete" "$(status -X DELETE "$(api "/kobo/v1/library/$delete_id")")" 204
 check "delete again" "$(status -X DELETE "$(api "/kobo/v1/library/$delete_id")")" 204
 [ ! -f "$LIB/delete-me.epub" ] || fail "the file is still in the library"
-[ ! -f "$LIB/.kobink-progress/$delete_id.json" ] || fail "the progress survived the delete"
-[ -f "$LIB/.kobink-trash/delete-me.epub" ] || fail "the file is not at the top of the trash"
-[ -z "$(find "$LIB/.kobink-trash" -mindepth 1 -type d)" ] || fail "the trash grew a dated subfolder"
-age=$(( $(date +%s) - $(date -r "$LIB/.kobink-trash/delete-me.epub" +%s) ))
+[ ! -f "$LIB/.kopen-progress/$delete_id.json" ] || fail "the progress survived the delete"
+[ -f "$LIB/.kopen-trash/delete-me.epub" ] || fail "the file is not at the top of the trash"
+[ -z "$(find "$LIB/.kopen-trash" -mindepth 1 -type d)" ] || fail "the trash grew a dated subfolder"
+age=$(( $(date +%s) - $(date -r "$LIB/.kopen-trash/delete-me.epub" +%s) ))
 [ "$age" -lt 60 ] || fail "the trashed file kept the age it had in the library"
 json "books after delete" "$(curl -s "$(api /kobo/v1/library/sync)")" 'length' 5
 check "delete unknown" "$(status -X DELETE "$(api "/kobo/v1/library/00000000-0000-4000-8000-000000000000")")" 204
@@ -587,7 +587,7 @@ check "page image immutable" "$(header_value cache-control "$BASE/read/$fixed/re
 check "page position" "$(status -X PUT -b "$jar" -H 'content-type: application/json' \
     -d '{"percent":66.6,"chapter":"","chapter_percent":0,"page":2,"status":"Reading"}' \
     "$BASE/read/$fixed/progress")" 204
-json "page position stored" "$(cat "$LIB/.kobink-progress/$fixed.json")" '.page == 2' true
+json "page position stored" "$(cat "$LIB/.kopen-progress/$fixed.json")" '.page == 2' true
 
 section "background"
 for _ in $(seq 1 20); do

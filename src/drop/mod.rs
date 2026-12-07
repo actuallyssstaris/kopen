@@ -466,7 +466,7 @@ struct WorkDir(PathBuf);
 
 impl WorkDir {
     fn new() -> Self {
-        Self(std::env::temp_dir().join(format!("kobink-{}-{}", std::process::id(), Uuid::new_v4().simple())))
+        Self(std::env::temp_dir().join(format!("kopen-{}-{}", std::process::id(), Uuid::new_v4().simple())))
     }
 
     fn path(&self) -> &Path {

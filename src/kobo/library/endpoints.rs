@@ -328,7 +328,11 @@ async fn handle_sync(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        (library.version, library.books.clone(), library.path.clone())
+        (
+            library.version ^ crate::library::owners::generation().rotate_left(32),
+            crate::library::owners::filter(&library.books),
+            library.path.clone(),
+        )
     };
 
     let state = progress::generation();

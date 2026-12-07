@@ -82,6 +82,9 @@ struct Item {
     rating: Option<u8>,
     review_title: String,
     review_body: String,
+    private: bool,
+    editable: bool,
+    cover_v: u64,
 }
 
 async fn books(State(library): State<Arc<Mutex<LibraryState>>>, headers: HeaderMap) -> Response {
@@ -93,7 +96,7 @@ async fn books(State(library): State<Arc<Mutex<LibraryState>>>, headers: HeaderM
         let library = library
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        (library.path.clone(), Arc::clone(&library.books))
+        (library.path.clone(), crate::library::owners::filter(&library.books))
     };
     let states = progress::snapshot(&path);
 
@@ -132,6 +135,14 @@ async fn books(State(library): State<Arc<Mutex<LibraryState>>>, headers: HeaderM
                 rating: review.rating,
                 review_title: review.title,
                 review_body: review.body,
+                private: crate::library::owners::get(&book.path).is_some_and(|o| o.private),
+                editable: crate::library::owners::may_edit(&book.path),
+                cover_v: std::fs::metadata(crate::library::edits::cover_file(&id))
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
                 id,
             }
         })

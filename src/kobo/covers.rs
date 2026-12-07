@@ -100,8 +100,14 @@ fn cover(book_id: &str, path: PathBuf, width: u32, height: u32) -> Option<Vec<u8
         return Some(bytes);
     }
 
-    let mut doc = EpubDoc::new(&path).ok()?;
-    let data = cover_data(&mut doc)?;
+    let custom = crate::library::edits::cover_file(book_id);
+    let data = match fs::read(&custom) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let mut doc = EpubDoc::new(&path).ok()?;
+            cover_data(&mut doc)?
+        }
+    };
 
     if data.len() > MAX_COVER_BYTES {
         warn!(

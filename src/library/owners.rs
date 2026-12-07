@@ -70,6 +70,7 @@ pub fn set_private(path: &Path, private: bool) -> bool {
     };
     owner.private = private;
     save(&map);
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     true
 }
 
@@ -122,4 +123,25 @@ pub fn quota() -> Option<u64> {
     let user = book.users.iter().find(|u| u.id == who.id)?;
     let mb = user.quota_mb.unwrap_or(book.quota_mb);
     (mb > 0).then_some(mb * 1024 * 1024)
+}
+
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Bumps whenever a book turns private or public, so syncs and caches notice.
+pub fn generation() -> u64 {
+    GENERATION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The books the current person may see. Cheap when nothing is private.
+pub fn filter(books: &std::sync::Arc<Vec<super::models::Book>>) -> std::sync::Arc<Vec<super::models::Book>> {
+    let map = all();
+    let me = accounts::current().map(|w| w.id);
+    let hidden = |b: &super::models::Book| {
+        map.get(&key(&b.path))
+            .is_some_and(|o| o.private && me.as_deref() != Some(o.user.as_str()))
+    };
+    if !books.iter().any(hidden) {
+        return std::sync::Arc::clone(books);
+    }
+    std::sync::Arc::new(books.iter().filter(|b| !hidden(b)).cloned().collect())
 }

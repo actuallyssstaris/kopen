@@ -33,6 +33,7 @@ sha1 = "0.10"
 hmac = "0.12"
 tower = { version = "0.5", default-features = false }
 qrcodegen = "1.8"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls", "hostname"] }
 
 # Fast build for the CI smoke test.
 [profile.ci]

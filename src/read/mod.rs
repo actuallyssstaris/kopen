@@ -179,7 +179,11 @@ async fn shelf(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        (state.path.clone(), state.books.clone(), state.version)
+        (
+            state.path.clone(),
+            crate::library::owners::filter(&state.books),
+            state.version ^ crate::library::owners::generation().rotate_left(32),
+        )
     };
 
     let generation = progress::generation();

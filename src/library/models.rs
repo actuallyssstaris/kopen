@@ -116,7 +116,10 @@ impl LibraryState {
 
     pub fn find_book_by_id(&self, id: &str) -> Option<&Book> {
         let id = id.parse::<Uuid>().ok()?;
-        self.books.iter().find(|book| book.id == id)
+        self.books
+            .iter()
+            .find(|book| book.id == id)
+            .filter(|book| super::owners::visible(&book.path))
     }
 }
 
@@ -242,6 +245,8 @@ pub fn scan(library_path: &str, previous: &[Book]) -> ScanResult {
         skipped.values().sum::<usize>(),
         breakdown(&skipped)
     );
+
+    super::edits::apply(&mut books);
 
     ScanResult {
         books,

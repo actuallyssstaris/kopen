@@ -25,7 +25,7 @@ fn list_id() -> Uuid {
 
 fn books(library: &Arc<Mutex<LibraryState>>) -> Arc<Vec<Book>> {
     let library = library.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    Arc::clone(&library.books)
+    crate::library::owners::filter(&library.books)
 }
 
 fn product(book: &Book) -> Value {

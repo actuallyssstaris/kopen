@@ -55,7 +55,7 @@ pub fn router() -> Router<State> {
 
 // pages
 
-fn esc(text: &str) -> String {
+pub(super) fn esc(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -69,12 +69,15 @@ fn notice(status: Option<&str>) -> &'static str {
         Some("unlinked") => "<p class=\"notice\">No kOpen account is linked to that login. Sign in with your password and link it under Account.</p>",
         Some("invite") => "<p class=\"notice\">This invite is not valid any more.</p>",
         Some("taken") => "<p class=\"notice\">That username is taken.</p>",
+        Some("sent") => "<p class=\"notice\">If that account has an email address, a reset link is on its way. It works for one hour.</p>",
+        Some("reset") => "<p class=\"notice\">Password changed. Sign in with the new one.</p>",
+        Some("badlink") => "<p class=\"notice\">That link is not valid any more. Ask for a new one.</p>",
         Some("weak") => "<p class=\"notice\">Use a username of 2-32 lowercase letters or digits and a password of at least 10 characters.</p>",
         _ => "",
     }
 }
 
-fn page(title: &str, lead: &str, status: Option<&str>, form: &str) -> Html<String> {
+pub(super) fn page(title: &str, lead: &str, status: Option<&str>, form: &str) -> Html<String> {
     Html(
         LOGIN
             .replace("{{TITLE}}", title)
@@ -108,6 +111,12 @@ pub fn login_page(status: Option<&str>, step: Option<&str>) -> Html<String> {
         format!("<p class=\"or\"><span>or</span></p>{buttons}")
     };
 
+    let forgot = if super::mail::enabled() {
+        "<p class=\"small\"><a href=\"/forgot\">Forgot your password?</a></p>"
+    } else {
+        ""
+    };
+
     page(
         "Sign in",
         "Welcome back.",
@@ -119,7 +128,7 @@ pub fn login_page(status: Option<&str>, step: Option<&str>) -> Html<String> {
       <label class="field"><span>Password</span>
         <input type="password" name="password" autocomplete="current-password" required></label>
       <button class="btn primary block">Sign in</button>
-    </form>{others}"#
+    </form>{forgot}{others}"#
         ),
     )
 }
@@ -338,6 +347,7 @@ async fn join(
             logins: Vec::new(),
             legacy: false,
             quota_mb: None,
+            email: None,
             created: now(),
         };
         book.users.push(user.clone());
@@ -387,6 +397,7 @@ fn public(user: &User) -> Value {
         "recovery_left": user.recovery.len(),
         "logins": user.logins.iter().filter_map(|l| l.split(':').next()).collect::<Vec<_>>(),
         "created": user.created,
+        "email": user.email,
         "quota_mb": user.quota_mb,
         "used_mb": crate::library::owners::used_by(&user.id) / 1_048_576,
     })
@@ -399,6 +410,7 @@ async fn me() -> Response {
     };
     let mut out = public(&user);
     out["sync"] = json!(sync_url(&user));
+    out["mail"] = json!(super::mail::enabled());
     out["providers"] = json!(oauth::enabled()
         .iter()
         .map(|p| json!({ "id": p.id, "name": p.name }))
@@ -408,7 +420,8 @@ async fn me() -> Response {
 
 #[derive(Deserialize)]
 struct Display {
-    display: String,
+    display: Option<String>,
+    email: Option<String>,
 }
 
 async fn edit_me(Json(body): Json<Display>) -> Response {
@@ -416,10 +429,23 @@ async fn edit_me(Json(body): Json<Display>) -> Response {
         Ok(u) => u,
         Err(r) => return r,
     };
-    let display: String = body.display.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+    let display: Option<String> = body
+        .display
+        .map(|d| d.trim().chars().filter(|c| !c.is_control()).take(60).collect());
+    let email = match body.email.map(|e| e.trim().to_string()) {
+        Some(e) if e.is_empty() => Some(None),
+        Some(e) if super::mail::looks_like_email(&e) => Some(Some(e)),
+        Some(_) => return (StatusCode::BAD_REQUEST, "That email address does not look right.").into_response(),
+        None => None,
+    };
     change(|book| {
         if let Some(u) = book.users.iter_mut().find(|u| u.id == user.id) {
-            u.display = display;
+            if let Some(d) = display {
+                u.display = d;
+            }
+            if let Some(e) = email {
+                u.email = e;
+            }
         }
     });
     StatusCode::NO_CONTENT.into_response()
@@ -735,6 +761,7 @@ async fn invites() -> Response {
 #[derive(Deserialize)]
 struct NewInvite {
     role: Option<Role>,
+    email: Option<String>,
 }
 
 async fn new_invite(Json(body): Json<NewInvite>) -> Response {
@@ -750,12 +777,27 @@ async fn new_invite(Json(body): Json<NewInvite>) -> Response {
     };
     let url = format!("{}/invite/{}", crate::auth::public_base(), invite.code);
     super::events::audit("invite", &format!("{:?}", invite.role));
+    let mailed = match body.email.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+        Some(to) if super::mail::looks_like_email(to) => {
+            let text = format!(
+                "Hello,
+
+You are invited to a kOpen library. Open this link within 7 days to make your account:
+
+{url}
+"
+            );
+            super::mail::send(to, "You are invited to kOpen", &text).await
+        }
+        Some(_) => return (StatusCode::BAD_REQUEST, "That email address does not look right.").into_response(),
+        None => false,
+    };
     change(|book| {
         let t = now();
         book.invites.retain(|i| i.expires > t);
         book.invites.push(invite);
     });
-    Json(json!({ "url": url })).into_response()
+    Json(json!({ "url": url, "mailed": mailed })).into_response()
 }
 
 async fn drop_invite(Path(code): Path<String>) -> Response {

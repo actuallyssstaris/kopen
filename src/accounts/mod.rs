@@ -2,6 +2,8 @@
 // a password, optional 2FA and optional linked sign-ins.
 
 pub mod events;
+pub mod mail;
+pub mod reset;
 pub mod oauth;
 pub mod session;
 pub mod totp;
@@ -63,6 +65,8 @@ pub struct User {
     /// Overrides the server-wide upload limit.
     #[serde(default)]
     pub quota_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     #[serde(default)]
     pub created: u64,
 }
@@ -175,6 +179,7 @@ fn book() -> &'static Mutex<Book> {
                 logins: Vec::new(),
                 legacy: true,
                 quota_mb: None,
+                email: None,
                 created: now(),
             });
             info!("created user admin; sign in with the old library key as password");

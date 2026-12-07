@@ -7,7 +7,7 @@ let books = [];
 let shelves = [];
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const cover = (id, w = 355, h = 530) => `/${KEY}/covers/${encodeURIComponent(id)}/${w}/${h}/false/image.jpg`;
+const cover = (id, w = 355, h = 530) => `/${KEY}/covers/${encodeURIComponent(id)}/${w}/${h}/false/image.jpg${byId(id)?.cover_v ? "?v=" + byId(id).cover_v : ""}`;
 const byId = (id) => books.find((b) => b.id === id);
 const enc = encodeURIComponent;
 const size = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB");
@@ -306,12 +306,15 @@ function book(id) {
 
     <section class="panel in-collections"><h2>Collections</h2><div data-collections></div></section>
 
+    ${b.editable ? `<section class="panel"><h2>Edit this book</h2><div data-editbox></div></section>` : ""}
+
     <section class="review"><h2>Your rating and review</h2><div data-review></div></section>`;
 
   const btn = app.querySelector("[data-more]");
   if (btn) btn.onclick = () => { app.querySelector(".desc").classList.remove("short"); btn.remove(); };
   reviewBox(b);
   collectionBox(b);
+  if (b.editable) editBox(b);
 }
 
 function reviewBox(b, editing = false) {
@@ -422,6 +425,7 @@ async function account() {
 
   app.innerHTML = `
     <div class="page-head"><h1>Account</h1><p class="muted">Signed in as <b>${esc(me.username)}</b>${me.role === "admin" ? " · admin" : ""}</p></div>
+    <p><a class="btn" href="/api/me/export" download>Download my data</a></p>
     ${notes.length ? `<section class="panel"><h2>Notices</h2>${notes.slice(0, 10).map((n) => `<div class="line${n.read ? "" : " unread"}"><span>${esc(n.text)}</span><em class="muted">${ago(n.t)}</em></div>`).join("")}</section>` : ""}
     <section class="panel">
       <h2>Kobo sync address</h2>
@@ -431,7 +435,7 @@ async function account() {
     </section>
     <div class="split">
       <section class="panel"><h2>Profile</h2>
-        <form data-profile><label class="field"><span>Display name</span><input name="display" value="${esc(me.display)}" maxlength="60"></label><button class="btn">Save</button></form>
+        <form data-profile><label class="field"><span>Display name</span><input name="display" value="${esc(me.display)}" maxlength="60"></label><label class="field"><span>Email${me.mail ? " (for password resets)" : ""}</span><input name="email" type="email" value="${esc(me.email ?? "")}" maxlength="254"></label><button class="btn">Save</button></form>
       </section>
       <section class="panel"><h2>Password</h2>
         <form data-password>
@@ -467,7 +471,7 @@ async function account() {
   });
   app.querySelector("[data-profile]").onsubmit = async (e) => {
     e.preventDefault();
-    try { await send("PUT", "/api/me", { display: new FormData(e.target).get("display") }); toast("Saved"); } catch (e) { toast(e.message); }
+    try { await send("PUT", "/api/me", { display: new FormData(e.target).get("display"), email: new FormData(e.target).get("email") }); toast("Saved"); } catch (e) { toast(e.message); }
   };
   app.querySelector("[data-password]").onsubmit = async (e) => {
     e.preventDefault();
@@ -521,7 +525,7 @@ async function admin() {
   catch { app.innerHTML = `<p class="muted">Admins only.</p>`; return; }
 
   app.innerHTML = `
-    <div class="page-head"><h1>Admin</h1><p class="muted">People on this server. Books are shared; progress, ratings and collections are per person.</p></div>
+    <div class="page-head"><h1>Admin</h1><p class="muted">People on this server. Books are shared; progress, ratings and collections are per person.</p><p><a class="btn" href="/api/admin/backup" download>Download backup</a> <em class="muted">Accounts, settings and reading data. Back up the books folder separately.</em></p></div>
     <section class="panel"><h2>Users</h2>
       ${users.map((u) => `<div class="line"><span><b>${esc(u.username)}</b> <em class="muted">${u.role}${u.disabled ? " · disabled" : ""}${u.totp ? " · 2FA" : ""}</em><br><em class="muted">joined ${when(u.created)} · ${u.used_mb} MB used${u.quota_mb != null ? ` of ${u.quota_mb || "unlimited"}` : ""}</em></span>
         <span class="actions">
@@ -539,7 +543,7 @@ async function admin() {
     </section>
     <section class="panel"><h2>Invites</h2><p class="muted">Links work once and expire after 7 days.</p>
       ${invites.map((i) => `<div class="line"><span><code>${esc(i.url)}</code><br><em class="muted">${i.role} · expires ${when(i.expires)}</em></span><span class="actions"><button class="btn" data-copy-url="${esc(i.url)}">Copy</button><button class="btn" data-revoke="${esc(i.code)}">Revoke</button></span></div>`).join("")}
-      <p><button class="btn primary" data-invite="member">New invite</button> <button class="btn" data-invite="admin">New admin invite</button></p>
+      <p><input name="invite-email" type="email" placeholder="Email it to (optional)" class="invite-email"> <button class="btn primary" data-invite="member">New invite</button> <button class="btn" data-invite="admin">New admin invite</button></p>
     </section>
     <section class="panel"><h2>Sign-in providers</h2>
       ${providers.length ? providers.map((p) => `<div class="line"><span>${esc(p.name)}<br><em class="muted">callback ${esc(p.callback)}</em></span><button class="btn" data-provider="${esc(p.id)}">${p.enabled ? "Turn off" : "Turn on"}</button></div>`).join("")
@@ -569,8 +573,10 @@ async function admin() {
     if (confirm(`Delete ${b.dataset.name}? Their progress, ratings and collections go too. Books stay.`)) act(() => send("DELETE", `/api/admin/users/${enc(b.dataset.del)}`));
   }));
   app.querySelectorAll("[data-invite]").forEach((b) => (b.onclick = () => act(async () => {
-    const { url } = await send("POST", "/api/admin/invites", { role: b.dataset.invite });
-    navigator.clipboard?.writeText(url).then(() => toast("Invite link copied"), () => {});
+    const email = app.querySelector("[name=invite-email]").value.trim();
+    const { url, mailed } = await send("POST", "/api/admin/invites", { role: b.dataset.invite, email: email || null });
+    if (mailed) toast(`Invite sent to ${email}`);
+    else navigator.clipboard?.writeText(url).then(() => toast(email ? "Mail is off. Link copied instead" : "Invite link copied"), () => {});
   })));
   app.querySelectorAll("[data-revoke]").forEach((b) => (b.onclick = () => act(() => send("DELETE", `/api/admin/invites/${enc(b.dataset.revoke)}`))));
   app.querySelectorAll("[data-copy-url]").forEach((b) => (b.onclick = () => navigator.clipboard?.writeText(b.dataset.copyUrl).then(() => toast("Copied"))));
@@ -645,7 +651,7 @@ document.querySelector("[data-toggle-theme]").onclick = toggleTheme;
 
 // router
 
-const TABS = { collections: "collections", collection: "collections", library: "library", search: "library", book: "library", series: "series", author: "authors", authors: "authors", stats: "stats", account: "account", admin: "admin" };
+const TABS = { collections: "collections", collection: "collections", library: "library", search: "library", book: "library", series: "series", author: "authors", authors: "authors", stats: "stats", wishlist: "wishlist", account: "account", admin: "admin" };
 
 function route() {
   const url = new URL(location.href);
@@ -667,6 +673,7 @@ function route() {
     case "collections": return collectionsIndex();
     case "collection": return parts[1] ? collection(parts[1], p) : missing();
     case "stats": return stats();
+    case "wishlist": return wishlist();
     case "account": return account();
     case "admin": return admin();
     case "add": return add();
@@ -823,3 +830,93 @@ function showCodes(box, codes, me) {
   box.querySelector("[data-done]").onclick = () => totpBox(me);
 }
 send("GET", "/api/me/notices").then((n) => { if (n.some((x) => !x.read)) document.querySelector(".me").classList.add("dot"); }).catch(() => {});
+
+// edit a book
+
+function editBox(b) {
+  const el = app.querySelector("[data-editbox]");
+  el.innerHTML = `
+    <form class="edit">
+      <label>Title <input name="title" value="${esc(b.title)}" required></label>
+      <label>Author <input name="author" value="${esc(b.author)}" required></label>
+      <label>Series <input name="series" value="${esc(b.series?.name ?? "")}"></label>
+      <label>Number in series <input name="number" type="number" step="0.1" min="0" value="${esc(b.series?.number ?? "")}"></label>
+      <label>Description <textarea name="description" rows="5">${esc(strip(b.description))}</textarea></label>
+      <label class="radio"><input type="checkbox" name="private"${b.private ? " checked" : ""}> Only I can see this book</label>
+      <div class="actions"><button class="btn primary">Save</button><button class="btn" type="button" data-lookup>Find on Open Library</button><button class="btn" type="button" data-delete>Remove from library</button></div>
+    </form>
+    <div data-found></div>`;
+  const form = el.querySelector("form");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const body = { title: f.get("title"), author: f.get("author"), series: f.get("series"), description: f.get("description"), private: f.get("private") === "on" };
+    if (f.get("number") !== "") body.number = Number(f.get("number"));
+    try { await send("PUT", `/api/books/${enc(b.id)}`, body); toast("Saved"); await load(); book(b.id); }
+    catch (err) { toast(err.message || "Could not save"); }
+  };
+  el.querySelector("[data-delete]").onclick = async () => {
+    if (!confirm(`Remove "${b.title}" from the library? It goes to the trash folder on the server.`)) return;
+    try { await send("DELETE", `/api/books/${enc(b.id)}`); toast("Removed"); await load(); go("/store/library"); }
+    catch (err) { toast(err.message || "Could not remove"); }
+  };
+  el.querySelector("[data-lookup]").onclick = async () => {
+    const out = el.querySelector("[data-found]");
+    out.innerHTML = `<p class="muted">Searching…</p>`;
+    let list;
+    const q = `${form.elements.title.value} ${form.elements.author.value}`;
+    try { list = await send("GET", `/api/books/${enc(b.id)}/lookup?q=${enc(q)}`); }
+    catch { out.innerHTML = `<p class="muted">Open Library did not answer.</p>`; return; }
+    if (!list.length) { out.innerHTML = `<p class="muted">Nothing found.</p>`; return; }
+    out.innerHTML = list.map((c, i) => `<div class="line found">${c.cover ? `<img src="${esc(c.cover.replace("-L.", "-S."))}" alt="">` : ""}<span><b>${esc(c.title)}</b><br><em class="muted">${esc(c.author ?? "")}${c.year ? " · " + esc(c.year) : ""}${c.series ? " · " + esc(c.series) : ""}</em></span><span class="actions"><button class="btn" data-use="${i}">Use details</button>${c.cover_id ? `<button class="btn" data-cover="${c.cover_id}">Use cover</button>` : ""}</span></div>`).join("");
+    out.querySelectorAll("[data-use]").forEach((btn) => (btn.onclick = () => {
+      const c = list[btn.dataset.use];
+      form.elements.title.value = c.title || form.elements.title.value;
+      form.elements.author.value = c.author || form.elements.author.value;
+      if (c.series) form.elements.series.value = String(c.series).replace(/\s*[;#].*$/, "");
+      toast("Filled in. Check and save.");
+    }));
+    out.querySelectorAll("[data-cover]").forEach((btn) => (btn.onclick = async () => {
+      try { await send("POST", `/api/books/${enc(b.id)}/cover`, { cover_id: Number(btn.dataset.cover) }); toast("Cover changed"); await load(); book(b.id); }
+      catch (err) { toast(err.message || "Could not get that cover"); }
+    }));
+  };
+}
+
+// wishlist
+
+async function wishlist() {
+  title("Wishlist");
+  app.innerHTML = `<div class="page-head"><h1>Wishlist</h1><p class="muted">Books you'd like to read. Admins see every wish and can add the book to the library.</p></div>
+    <section class="panel"><form class="wish-find"><input name="q" placeholder="Search Open Library by title or author" autocomplete="off"><button class="btn primary">Search</button></form><div data-found></div></section>
+    <section class="panel"><h2>Wished for</h2><div data-wishes><p class="muted">Loading…</p></div></section>`;
+  const wishes = app.querySelector("[data-wishes]");
+  const ol = (id) => `https://covers.openlibrary.org/b/id/${id}-S.jpg`;
+  const draw = async () => {
+    let list;
+    try { list = await send("GET", "/api/wishlist"); } catch { wishes.innerHTML = `<p class="muted">Could not load.</p>`; return; }
+    if (!list.length) { wishes.innerHTML = `<p class="muted">Nothing yet. Search above to add a book.</p>`; return; }
+    const admin = !document.querySelector("[data-admin-only]")?.hidden;
+    wishes.innerHTML = list.map((w) => `<div class="line found">${w.cover_id ? `<img src="${ol(w.cover_id)}" alt="">` : ""}<span><b>${esc(w.title)}</b><br><em class="muted">${esc(w.author)}${w.username && !w.mine ? " · wished by " + esc(w.username) : ""} · ${when(w.added)}</em></span><span class="actions">${admin ? `<button class="btn" data-done="${esc(w.id)}">Added to library</button>` : ""}<button class="btn" data-drop="${esc(w.id)}">Remove</button></span></div>`).join("");
+    wishes.querySelectorAll("[data-drop]").forEach((b) => (b.onclick = async () => { await send("DELETE", `/api/wishlist/${enc(b.dataset.drop)}`).catch(() => {}); draw(); }));
+    wishes.querySelectorAll("[data-done]").forEach((b) => (b.onclick = async () => { await send("POST", `/api/wishlist/${enc(b.dataset.done)}/added`).catch(() => {}); toast("They'll get a notice"); draw(); }));
+  };
+  const form = app.querySelector(".wish-find");
+  const found = app.querySelector("[data-found]");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const q = form.elements.q.value.trim();
+    if (q.length < 2) return;
+    found.innerHTML = `<p class="muted">Searching…</p>`;
+    let list;
+    try { list = await send("GET", `/api/openlibrary?q=${enc(q)}`); } catch { found.innerHTML = `<p class="muted">Open Library did not answer.</p>`; return; }
+    const have = (c) => books.some((b) => b.title.toLowerCase() === String(c.title).toLowerCase());
+    found.innerHTML = list.length ? list.map((c, i) => `<div class="line found">${c.cover_id ? `<img src="${ol(c.cover_id)}" alt="">` : ""}<span><b>${esc(c.title)}</b><br><em class="muted">${esc(c.author ?? "")}${c.year ? " · " + esc(c.year) : ""}</em></span><span class="actions">${have(c) ? `<em class="muted">In the library</em>` : `<button class="btn" data-wish="${i}">Add to wishlist</button>`}</span></div>`).join("") : `<p class="muted">Nothing found.</p>`;
+    found.querySelectorAll("[data-wish]").forEach((b) => (b.onclick = async () => {
+      const c = list[b.dataset.wish];
+      try { await send("POST", "/api/wishlist", { title: c.title, author: c.author ?? "", cover_id: c.cover_id ?? null }); toast("On your wishlist"); b.replaceWith(Object.assign(document.createElement("em"), { className: "muted", textContent: "Wished" })); draw(); }
+      catch (err) { toast(err.message || "Could not add"); }
+    }));
+  };
+  draw();
+}

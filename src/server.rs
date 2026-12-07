@@ -53,10 +53,14 @@ pub async fn start_server() {
         .merge(kobo::covers::create_cover_router(&format!("{inner}/covers")))
         .merge(drop::create_drop_router(inner))
         .merge(accounts::web::router())
+        .merge(accounts::reset::router())
         .merge(drop::pending::router())
         .merge(accounts::events::router())
         .merge(read::create_read_router().layer(CompressionLayer::new()))
         .merge(web::create_web_router().layer(CompressionLayer::new()))
+        .merge(crate::library::edits::router())
+        .merge(crate::library::backup::router())
+        .merge(crate::library::wishlist::router())
         .fallback(not_found)
         .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(logging::log_request_response))
@@ -213,7 +217,7 @@ async fn security_headers(
     response
 }
 
-const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
+const PAGE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://covers.openlibrary.org https://*.archive.org; \
      connect-src 'self'; form-action 'self'; base-uri 'none'; manifest-src 'self'; worker-src 'self'; \
      frame-ancestors 'none'";
 

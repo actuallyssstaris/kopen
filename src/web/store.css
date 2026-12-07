@@ -297,3 +297,14 @@ textarea { min-height: 140px; resize: vertical; }
 .me { position: relative; }
 .me.dot summary::after { content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
 .line.unread span { font-weight: 600; }
+
+.edit { display: grid; gap: 12px; max-width: 560px; }
+.edit label { display: grid; gap: 4px; font-weight: 600; font-size: 14px; }
+.edit textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line, #ddd); border-radius: 8px; background: transparent; color: inherit; }
+.line.found img { width: 36px; height: 54px; object-fit: cover; border-radius: 3px; margin-right: 10px; }
+.line.found { justify-content: flex-start; }
+.line.found .actions { margin-left: auto; }
+.edit label.radio { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.wish-find { display: flex; gap: 8px; margin-bottom: 8px; }
+.wish-find input { flex: 1; }
+.invite-email { min-width: 240px; }

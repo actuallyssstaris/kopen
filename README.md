@@ -19,11 +19,11 @@ Your books sync to the reader like store books, everyone at home gets their own 
 
 ---
 
-## Why it feels native
+## How it works
 
-kOpen speaks the same sync the Kobo already uses with the Kobo Store. Nothing is
-installed on the reader: point it at your server and your books arrive with
-covers, series and reading position, side by side with anything you bought from Kobo.
+The Kobo syncs with kOpen the same way it syncs with the Kobo Store. You change one
+line in the Kobo's settings file and your books show up with their covers, series and
+reading position, next to the books you bought from Kobo.
 
 <table>
 <tr>

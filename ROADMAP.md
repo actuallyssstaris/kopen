@@ -2,43 +2,23 @@
 
 ## Done
 - Kobo sync for your own library, merged with Kobo purchases
-- kOpen Store on the Kobo, built from your library
-- Ratings and reviews (Kobo and web)
-- DRM detection: DRM books sync to the Kobo, web reader skips them
-- kOpen Store web app: home, library, series, authors, stats, account, upload, dark mode
-- Collections, synced with the Kobo
-- WayPoint server switcher (NickelMenu, on-device)
-- Default port 80
+- kOpen Store on the Kobo and the web: home, library, series, authors, stats, wishlist, upload, dark mode
+- Ratings, reviews, collections synced with the Kobo
+- Accounts: roles, invites, sessions, two-step sign-in, OpenID Connect and GitHub, quotas, mail
+- Edit books, private books, Open Library lookup and covers
+- Search inside books, recommendations, reading time, next in series
+- Web reader with offline shelf and text settings
+- openDrive: lending on this server, cards, loans, holds, OPDS, Internet Archive, OverDrive link-out
+- Backups, data export, health check, rate limits, data migrations
+- WayPoint server switcher
 
-## Now: accounts
-- [ ] Users and roles (admin, member), Argon2id passwords
-- [ ] Invites, first-run admin setup, migration of the current key
-- [ ] Sessions with revoke, login throttling, origin checks
-- [ ] Two-step sign-in (TOTP)
-- [ ] Sign in with OpenID Connect and GitHub, optional
-- [ ] Per-user sync address, progress, reviews, collections
-
-## Next: openDrive
-- [ ] Library cards
-- [ ] Copies per title, loans with due dates, renew, return early
-- [ ] Holds queue with notice and pickup window
-- [ ] Patron limits, lending history
-- [ ] Loans appear and expire on the Kobo through sync
-- [ ] Admin: loan rules, patrons, circulation stats
-
-## Then: open libraries
-- [ ] Project Gutenberg catalog, streamed from source
-- [ ] Internet Archive open books, streamed from source
-
-## Also
-- [ ] Wishlist
-- [ ] Devices page
+## Next
+- [ ] Prêt numérique (Bibliothèques de Montréal): LCP loans to the Kobo (firmware 6.x)
+- [ ] Other LCP libraries (Palace, Cantook)
+- [ ] OverDrive loans in kOpen with partner access
 - [ ] Highlights and notes
-- [ ] Reading time from the Kobo in stats
-- [ ] Better web reader (foliate-js)
-- [ ] Autostart and stable IP on the server
-- [ ] WayPoint tested on device
+- [ ] Devices page
+- [ ] WayPoint, collections and OIDC tested on device
 
-## Last
-- [ ] README and docs
-- [ ] Release
+## Release
+- [ ] First tagged release

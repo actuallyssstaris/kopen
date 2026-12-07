@@ -534,6 +534,7 @@ async function admin() {
 
   app.innerHTML = `
     <div class="page-head"><h1>Admin</h1><p class="muted">People on this server. Books are shared; progress, ratings and collections are per person.</p><p><a class="btn" href="/api/admin/backup" download>Download backup</a> <em class="muted">Accounts, settings and reading data. Back up the books folder separately.</em></p></div>
+    <section class="panel"><h2>Health</h2><div data-health><p class="muted">Checking…</p></div></section>
     <section class="panel"><h2>Users</h2>
       ${users.map((u) => `<div class="line"><span><b>${esc(u.username)}</b> <em class="muted">${u.role}${u.disabled ? " · disabled" : ""}${u.totp ? " · 2FA" : ""}</em><br><em class="muted">joined ${when(u.created)} · ${u.used_mb} MB used${u.quota_mb != null ? ` of ${u.quota_mb || "unlimited"}` : ""}</em></span>
         <span class="actions">
@@ -560,6 +561,7 @@ async function admin() {
     <section class="panel"><h2>Activity</h2><p class="muted">Recent admin actions and failed sign-ins.</p>
       ${audit.length ? audit.slice(0, 30).map((a) => `<div class="line"><span><b>${esc(a.action)}</b> ${esc(a.detail)}<br><em class="muted">${esc(a.who)}</em></span><em class="muted">${ago(a.t)}</em></div>`).join("") : `<p class="muted">Nothing yet.</p>`}
     </section>`;
+  send("GET", "/api/admin/health").then((h) => { const el = app.querySelector("[data-health]"); if (el) el.innerHTML = `<p>kOpen ${esc(h.version)} · up ${Math.floor(h.uptime / 3600)} h · ${h.books} books · ${h.users} people · library ${h.library_mb} MB · data ${h.data_mb} MB · mail ${h.mail ? "on" : "off"} · manga conversion ${h.kcc ? "on" : "off"}</p>`; }).catch(() => {});
 
   const act = async (fn) => { try { await fn(); admin(); } catch (e) { toast(e.message); } };
   app.querySelector("input[name=quota]").onchange = (e) => act(() => send("PUT", "/api/admin/settings", { quota_mb: Math.max(0, parseInt(e.target.value, 10) || 0) }));

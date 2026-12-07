@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn usernames() {
-        assert!(valid_username("mehdi.y"));
+        assert!(valid_username("ana.b"));
         assert!(!valid_username("A"));
         assert!(!valid_username("has space"));
     }

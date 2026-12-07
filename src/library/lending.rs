@@ -248,6 +248,23 @@ pub fn hidden(book: &uuid::Uuid) -> bool {
     !who.is_some_and(|w| s.loans.iter().any(|l| l.book == id && l.user == w.id))
 }
 
+/// Every lent book the current person cannot see right now. One lock for a
+/// whole shelf instead of one per book.
+pub fn hidden_set() -> std::collections::HashSet<uuid::Uuid> {
+    let who = accounts::current();
+    if who.as_ref().is_some_and(|w| w.admin) {
+        return Default::default();
+    }
+    let s = store();
+    let me = who.map(|w| w.id);
+    s.copies
+        .iter()
+        .filter(|(_, m)| m.values().any(|&n| n > 0))
+        .filter(|(id, _)| !s.loans.iter().any(|l| &l.book == *id && Some(&l.user) == me.as_ref()))
+        .filter_map(|(id, _)| id.parse().ok())
+        .collect()
+}
+
 /// Runs every few minutes so loans end on time even when nobody is looking.
 pub fn spawn_sweeper() {
     tokio::spawn(async {

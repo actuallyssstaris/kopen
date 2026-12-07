@@ -136,10 +136,11 @@ pub fn generation() -> u64 {
 pub fn filter(books: &std::sync::Arc<Vec<super::models::Book>>) -> std::sync::Arc<Vec<super::models::Book>> {
     let map = all();
     let me = accounts::current().map(|w| w.id);
+    let lent = super::lending::hidden_set();
     let hidden = |b: &super::models::Book| {
         map.get(&key(&b.path))
             .is_some_and(|o| o.private && me.as_deref() != Some(o.user.as_str()))
-            || super::lending::hidden(&b.id)
+            || lent.contains(&b.id)
     };
     if !books.iter().any(hidden) {
         return std::sync::Arc::clone(books);

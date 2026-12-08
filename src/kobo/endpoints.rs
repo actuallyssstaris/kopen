@@ -144,6 +144,7 @@ fn patch_with(root: &mut Value, key: &str) {
             "library_sync".to_string(),
             Value::String(format!("{base}/{key}/kobo/v1/library/sync")),
         );
+        super::overdrive::patch(resources, key);
     }
 }
 

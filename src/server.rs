@@ -52,6 +52,7 @@ pub async fn start_server() {
             create_kobo_router().layer(CompressionLayer::new()),
         )
         .nest(&format!("{inner}/download"), create_download_router())
+        .route(&format!("{inner}/od/{{host}}/{{*path}}"), axum::routing::any(kobo::overdrive::forward))
         .merge(kobo::covers::create_cover_router(&format!("{inner}/covers")))
         .merge(drop::create_drop_router(inner))
         .merge(accounts::web::router())

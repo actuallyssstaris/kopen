@@ -2,6 +2,7 @@ pub mod covers;
 pub mod endpoints;
 pub mod library;
 pub mod models;
+pub mod overdrive;
 pub mod reviews;
 pub mod shelf;
 pub mod store;

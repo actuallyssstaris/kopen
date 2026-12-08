@@ -151,7 +151,7 @@ fn rewrite_root(text: &str, prefix: &str, host: &str) -> String {
     let mut out = text.to_string();
     // Any quoted path under OverDrive's own roots, wherever a script builds it.
     for root in ["account/", "v2/", "Content/", "connect/"] {
-        for quote in ["\"", "'"] {
+        for quote in ["\"", "'", "&quot;"] {
             out = out.replace(&format!("{quote}/{root}"), &format!("{quote}{prefix}/{host}/{root}"));
         }
     }

@@ -236,6 +236,13 @@ pub async fn forward(Path((host, path)): Path<(String, String)>, request: Reques
                         let p = p.trim().to_ascii_lowercase();
                         !p.starts_with("domain=") && p != "secure" && p != "samesite=none"
                     })
+                    // The cookie path must sit under the proxy path or the Kobo never sends it back.
+                    .map(|p| match p.trim().split_once('=') {
+                        Some((k, path)) if k.eq_ignore_ascii_case("path") => {
+                            format!(" path=/{}/od/{host}{path}", accounts::token())
+                        }
+                        _ => p.to_string(),
+                    })
                     .collect();
                 HeaderValue::from_str(&kept.join(";")).unwrap_or(v.clone())
             }

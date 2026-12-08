@@ -621,7 +621,7 @@ async function add() {
   const input = zone.querySelector("input");
   const out = app.querySelector(".uploads");
 
-  const send = async (files) => {
+  const upload = async (files) => {
     for (const file of files) {
       const li = document.createElement("li");
       li.innerHTML = `<span>${esc(file.name)}</span><em>Uploading…</em>`;
@@ -643,10 +643,10 @@ async function add() {
     load();
   };
 
-  input.onchange = () => { send([...input.files]); input.value = ""; };
+  input.onchange = () => { upload([...input.files]); input.value = ""; };
   ["dragenter", "dragover"].forEach((t) => zone.addEventListener(t, (e) => { e.preventDefault(); zone.classList.add("over"); }));
   ["dragleave", "drop"].forEach((t) => zone.addEventListener(t, () => zone.classList.remove("over")));
-  zone.addEventListener("drop", (e) => { e.preventDefault(); if (e.dataTransfer?.files.length) send([...e.dataTransfer.files]); });
+  zone.addEventListener("drop", (e) => { e.preventDefault(); if (e.dataTransfer?.files.length) upload([...e.dataTransfer.files]); });
 }
 
 // theme

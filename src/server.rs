@@ -44,6 +44,9 @@ pub async fn start_server() {
     spawn_library_refresh(Arc::clone(&arcref));
     spawn_retention(library_path.clone(), covers_path);
     crate::library::lending::spawn_sweeper();
+    if kobo::overdrive::enabled() {
+        tracing::info!("OverDrive capture is on: logs go to DATA_DIR/capture");
+    }
 
     let inner = accounts::INNER;
     let app = Router::<Arc<Mutex<LibraryState>>>::new()

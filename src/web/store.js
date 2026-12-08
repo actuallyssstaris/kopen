@@ -561,7 +561,7 @@ async function admin() {
     <section class="panel"><h2>Activity</h2><p class="muted">Recent admin actions and failed sign-ins.</p>
       ${audit.length ? audit.slice(0, 30).map((a) => `<div class="line"><span><b>${esc(a.action)}</b> ${esc(a.detail)}<br><em class="muted">${esc(a.who)}</em></span><em class="muted">${ago(a.t)}</em></div>`).join("") : `<p class="muted">Nothing yet.</p>`}
     </section>`;
-  send("GET", "/api/admin/health").then((h) => { const el = app.querySelector("[data-health]"); if (el) el.innerHTML = `<p>kOpen ${esc(h.version)} · up ${Math.floor(h.uptime / 3600)} h · ${h.books} books · ${h.users} people · library ${h.library_mb} MB · data ${h.data_mb} MB · mail ${h.mail ? "on" : "off"} · manga conversion ${h.kcc ? "on" : "off"}</p>`; }).catch(() => {});
+  send("GET", "/api/admin/health").then((h) => { const el = app.querySelector("[data-health]"); if (el) el.innerHTML = `<p>kOpen ${esc(h.version)} · up ${Math.floor(h.uptime / 3600)} h · ${h.books} books · ${h.users} people · library ${h.library_mb} MB · data ${h.data_mb} MB · mail ${h.mail ? "on" : "off"} · manga conversion ${h.kcc ? "on" : "off"}</p>${h.overdrive_capture ? `<p><b>OverDrive capture is on.</b> The Kobo's OverDrive goes through kOpen and is logged.</p>` : ""}`; }).catch(() => {});
 
   const act = async (fn) => { try { await fn(); admin(); } catch (e) { toast(e.message); } };
   app.querySelector("input[name=quota]").onchange = (e) => act(() => send("PUT", "/api/admin/settings", { quota_mb: Math.max(0, parseInt(e.target.value, 10) || 0) }));

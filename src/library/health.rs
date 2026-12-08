@@ -45,7 +45,7 @@ async fn report(State(library): State<Arc<Mutex<LibraryState>>>) -> Response {
         "books": books, "library_version": version, "users": users,
         "library_mb": library_bytes / 1_048_576, "data_mb": data_bytes / 1_048_576,
         "mail": accounts::mail::enabled(), "kcc": crate::drop::kcc_available(),
-        "data_format": DATA_FORMAT,
+        "data_format": DATA_FORMAT, "overdrive_capture": crate::kobo::overdrive::enabled(),
     }))
     .into_response()
 }

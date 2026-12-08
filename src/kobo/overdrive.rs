@@ -45,7 +45,17 @@ fn allowed(host: &str) -> bool {
 }
 
 fn masked(name: &str, value: &str) -> String {
-    let secret = ["authorization", "cookie", "set-cookie", "x-kobo-apitoken"].contains(&name);
+    if name == "set-cookie" || name == "cookie" {
+        // Keep cookie names and flags, never values.
+        return value.split(';').map(|part| {
+            let part = part.trim();
+            match part.split_once('=') {
+                Some((k, _)) if !["path", "domain", "expires", "max-age", "samesite"].contains(&k.to_ascii_lowercase().as_str()) => format!("{k}=***"),
+                _ => part.to_string(),
+            }
+        }).collect::<Vec<_>>().join("; ");
+    }
+    let secret = ["authorization", "x-kobo-apitoken"].contains(&name);
     if secret {
         format!("<{} chars>", value.len())
     } else {
@@ -222,7 +232,10 @@ pub async fn forward(Path((host, path)): Path<(String, String)>, request: Reques
             }
             "set-cookie" => {
                 let kept: Vec<_> = v.to_str().unwrap_or("").split(';')
-                    .filter(|p| !p.trim().to_ascii_lowercase().starts_with("domain="))
+                    .filter(|p| {
+                        let p = p.trim().to_ascii_lowercase();
+                        !p.starts_with("domain=") && p != "secure" && p != "samesite=none"
+                    })
                     .collect();
                 HeaderValue::from_str(&kept.join(";")).unwrap_or(v.clone())
             }

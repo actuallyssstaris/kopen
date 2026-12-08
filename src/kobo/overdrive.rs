@@ -235,7 +235,13 @@ pub async fn forward(Path((host, path)): Path<(String, String)>, request: Reques
         let value = match name {
             "location" => {
                 let l = v.to_str().unwrap_or("");
-                let l = if l.starts_with('/') && !l.starts_with("//") { format!("{prefix}/{host}{l}") } else { rewrite(l, &prefix) };
+                // Only the address itself; URLs inside its query must stay as the site sent them.
+                let l = if l.starts_with('/') && !l.starts_with("//") {
+                    format!("{prefix}/{host}{l}")
+                } else {
+                    let end = l.find('?').unwrap_or(l.len());
+                    format!("{}{}", rewrite(&l[..end], &prefix), &l[end..])
+                };
                 HeaderValue::from_str(&l).unwrap_or(v.clone())
             }
             "set-cookie" => {

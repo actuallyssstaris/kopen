@@ -40,7 +40,8 @@ pub fn patch(resources: &mut serde_json::Map<String, Value>, key: &str) {
 
 fn allowed(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
-    (host == "overdrive.com" || host.ends_with(".overdrive.com"))
+    // Libraries that sign in through OCLC (Montréal does) bounce via *.idm.oclc.org.
+    (host == "overdrive.com" || host.ends_with(".overdrive.com") || host.ends_with(".idm.oclc.org"))
         && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
@@ -212,7 +213,7 @@ pub async fn forward(Path((host, path)): Path<(String, String)>, request: Reques
     write_log(json!({
         "time": accounts::now(), "method": method.as_str(), "url": mask_tokens(&url),
         "request_headers": header_log(&in_headers),
-        "request_body": if host.contains("auth.") && !body.is_empty() { json!(format!("<{} bytes, sign-in, not kept>", body.len())) } else { body_log(&body) },
+        "request_body": if (host.contains("auth.") || host.ends_with(".oclc.org")) && !body.is_empty() { json!(format!("<{} bytes, sign-in, not kept>", body.len())) } else { body_log(&body) },
         "status": status.as_u16(), "response_headers": header_log(&headers), "response_body": body_log(&bytes),
     }));
 

@@ -308,18 +308,24 @@ async fn search_url(feed: &Url) -> Option<String> {
     let text = String::from_utf8_lossy(&body);
     let doc = roxmltree::Document::parse(&text).ok()?;
     let link = doc.root_element().children().find(|c| c.tag_name().name() == "link" && c.attribute("rel") == Some("search"))?;
-    let href = abs(&base, link.attribute("href")?);
+    // Url::join encodes the braces; put them back.
+    let href = abs(&base, link.attribute("href")?).replace("%7BsearchTerms%7D", "{searchTerms}");
     if href.contains("{searchTerms}") {
         return Some(href);
     }
-    let desc = Url::parse(&href).ok()?;
-    let (_, body, base) = get_public(&desc, MAX_FEED).await.ok()?;
+    // Some catalogs (Gutenberg) point at a description that is gone; plain ?query= works there.
+    let guess = format!("{href}{}query={{searchTerms}}", if href.contains('?') { '&' } else { '?' });
+    let Some(desc) = Url::parse(&href).ok() else { return Some(guess) };
+    let Ok((_, body, base)) = get_public(&desc, MAX_FEED).await else { return Some(guess) };
     let text = String::from_utf8_lossy(&body);
-    let doc = roxmltree::Document::parse(&text).ok()?;
+    let Ok(doc) = roxmltree::Document::parse(&text) else { return Some(guess) };
     let url = doc.descendants().filter(|n| n.tag_name().name() == "Url")
         .find(|n| n.attribute("type").is_some_and(|t| t.contains("atom")))
-        .or_else(|| doc.descendants().find(|n| n.tag_name().name() == "Url"))?;
-    Some(abs(&base, url.attribute("template")?))
+        .or_else(|| doc.descendants().find(|n| n.tag_name().name() == "Url"));
+    match url.and_then(|u| u.attribute("template")) {
+        Some(t) => Some(abs(&base, t).replace("%7BsearchTerms%7D", "{searchTerms}")),
+        None => Some(guess),
+    }
 }
 
 #[derive(Deserialize)]
@@ -450,7 +456,9 @@ async fn archive_search(Query(q): Query<ArchiveQuery>) -> Response {
     if words.is_empty() {
         return bad(StatusCode::BAD_REQUEST, "Search for something.");
     }
-    let query = format!("({words}) AND mediatype:texts");
+    // Title or author first; a full-text match on "alice" finds math books otherwise.
+    let words = words.replace(['(', ')', ':', '"'], " ");
+    let query = format!("(title:({words}) OR creator:({words})) AND mediatype:texts");
     let Ok(url) = Url::parse_with_params("https://archive.org/advancedsearch.php", &[
         ("q", query.as_str()), ("fl[]", "identifier"), ("fl[]", "title"), ("fl[]", "creator"),
         ("fl[]", "collection"), ("fl[]", "year"), ("rows", "30"), ("page", &(q.page.max(1)).to_string()),

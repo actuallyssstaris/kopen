@@ -238,7 +238,9 @@ pub fn same_origin(request: &Request) -> bool {
         return false;
     }
     // "none" means the person did it themselves (typed, bookmarked, shared to the app).
-    if headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) == Some("none") {
+    // "same-origin" is the browser vouching for it. Needed because no-referrer
+    // makes form posts send `Origin: null`.
+    if matches!(headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()), Some("none" | "same-origin")) {
         return true;
     }
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {

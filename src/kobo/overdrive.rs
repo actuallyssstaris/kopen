@@ -135,7 +135,10 @@ fn rewrite(text: &str, prefix: &str) -> String {
         let after = &rest[at + 8..];
         let host_end = after.find(['/', '"', '\'', '?', ' ', '<', '\\']).unwrap_or(after.len());
         let host = &after[..host_end];
-        if allowed(host) {
+        // Form values and url= parameters are return addresses the site checks; leave them.
+        let before = out.trim_end_matches(['"', '\'']);
+        let kept = before.ends_with("value=") || before.ends_with("url=");
+        if allowed(host) && !kept {
             out.push_str(&format!("{prefix}/{host}"));
         } else {
             out.push_str("https://");

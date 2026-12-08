@@ -11,5 +11,7 @@ pub mod wishlist;
 pub mod lending;
 pub mod catalogs;
 pub mod health;
+pub mod repair;
 
 pub use endpoints::create_download_router;
+pub mod screensavers;

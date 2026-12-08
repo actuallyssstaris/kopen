@@ -462,11 +462,11 @@ fn build_shelf(library_path: &str, books: &[Book], library_version: u64, generat
         }
     }
 
-    let lede = if reading > 0 {
-        format!("{} books · {reading} in progress", books.len())
-    } else {
-        format!("{} books", books.len())
+    let count = match books.len() {
+        1 => "1 book".to_string(),
+        n => format!("{n} books"),
     };
+    let lede = if reading > 0 { format!("{count} · {reading} in progress") } else { count };
 
     let html = Bytes::from(
         SHELF

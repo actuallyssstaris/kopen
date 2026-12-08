@@ -177,16 +177,35 @@ fn cover_data<R: std::io::Read + std::io::Seek>(doc: &mut EpubDoc<R>) -> Option<
         }
     }
 
-    let first = doc
+    // No declared cover: the first picture in the opening pages usually is one.
+    let opening: Vec<String> = doc
         .spine
-        .first()
-        .and_then(|item| doc.resources.get(&item.idref))
-        .map(|resource| resource.path.to_string_lossy().replace('\\', "/"))?;
-    let html = doc.get_resource_str_by_path(&first)?;
-    let src = crate::library::epub::first_image(&html)?;
-    let target = crate::library::epub::resolve(&first, &src);
+        .iter()
+        .take(4)
+        .filter_map(|item| doc.resources.get(&item.idref))
+        .map(|resource| resource.path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    for page in opening {
+        let Some(html) = doc.get_resource_str_by_path(&page) else {
+            continue;
+        };
+        if let Some(src) = crate::library::epub::first_image(&html) {
+            let target = crate::library::epub::resolve(&page, &src);
+            if let Some(data) = doc.get_resource_by_path(target) {
+                return Some(data);
+            }
+        }
+    }
 
-    doc.get_resource_by_path(target)
+    // Scanned books often have no text pages up front; take the first image file.
+    let first_image = doc
+        .resources
+        .values()
+        .filter(|resource| resource.mime.starts_with("image/") && !resource.mime.contains("svg"))
+        .map(|resource| resource.path.clone())
+        .min()?;
+
+    doc.get_resource_by_path(first_image)
 }
 
 fn decode(data: &[u8]) -> Option<DynamicImage> {

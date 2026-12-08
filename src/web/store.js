@@ -460,6 +460,7 @@ async function account() {
     </section>
     <div class="split">
       <section class="panel"><h2>Appearance</h2><p class="muted">Light or dark, saved in this browser.</p><button class="btn" data-theme-btn>${theme() === "dark" ? "Use light mode" : "Use dark mode"}</button></section>
+      <section class="panel"><h2>Language</h2><p class="muted">Saved in this browser.</p><select data-lang-pick aria-label="Language"><option value="">Same as this browser</option><option value="en" data-noi18n>English</option><option value="fr" data-noi18n>Français</option></select></section>
       <section class="panel"><h2>Session</h2><p class="muted">Sign out of kOpen on this browser.</p><form method="post" action="/logout"><button class="btn">Sign out</button></form></section>
     </div>`;
 
@@ -489,6 +490,8 @@ async function account() {
   app.querySelectorAll("[data-unlink]").forEach((b) => (b.onclick = async () => { await send("DELETE", `/api/me/logins/${enc(b.dataset.unlink)}`).catch(() => {}); account(); }));
   app.querySelectorAll("[data-end]").forEach((b) => (b.onclick = async () => { await send("DELETE", `/api/me/sessions/${enc(b.dataset.end)}`).catch(() => {}); account(); }));
   bind("[data-theme-btn]", () => { toggleTheme(); account(); });
+  const langPick = app.querySelector("[data-lang-pick]");
+  if (langPick && window.kopenLang) { langPick.value = kopenLang.saved; langPick.onchange = () => kopenLang.set(langPick.value); }
   totpBox(me);
 }
 
@@ -666,7 +669,7 @@ document.querySelector("[data-toggle-theme]").onclick = toggleTheme;
 
 // router
 
-const TABS = { collections: "collections", collection: "collections", library: "library", search: "library", book: "library", series: "series", author: "authors", authors: "authors", stats: "stats", wishlist: "wishlist", borrow: "borrow", account: "account", admin: "admin" };
+const TABS = { screensavers: "screensavers", collections: "collections", collection: "collections", library: "library", search: "library", book: "library", series: "series", author: "authors", authors: "authors", stats: "stats", wishlist: "wishlist", borrow: "borrow", account: "account", admin: "admin" };
 
 function route() {
   const url = new URL(location.href);
@@ -675,7 +678,7 @@ function route() {
   window.scrollTo(0, 0);
   document.querySelector(".me").open = false;
   const tab = TABS[parts[0]] ?? (parts.length ? "-" : "");
-  document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
+  document.querySelectorAll(".tabs a, .dock a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
 
   if (!parts.length) return home();
   switch (parts[0]) {
@@ -693,6 +696,7 @@ function route() {
     case "account": return account();
     case "admin": return admin();
     case "add": return add();
+    case "screensavers": return screensavers(p);
   }
   missing();
 }
@@ -1250,4 +1254,281 @@ function because() {
     if (list.length >= 2) return shelf(`Because you read ${b.title}`, list, "");
   }
   return "";
+}
+
+// screensavers
+
+const SS_TABS = [
+  ["mine", "On my Kobo"],
+  ["met", "The Met"],
+  ["commons", "Wikimedia"],
+  ["link", "ReaderBackdrop & links"],
+  ["books", "My covers"],
+  ["upload", "Upload"],
+];
+
+async function screensavers(params) {
+  title("Screensavers");
+  const tab = SS_TABS.some(([k]) => k === params.get("from")) ? params.get("from") : "mine";
+  app.innerHTML = `<div class="ss-head">
+      <div><p class="eyebrow">Sleep screens</p><h1>Screensavers</h1><p class="muted">Pick pictures for your reader's sleep screen. Each one is cropped to your screen here, then WayPoint copies the set to the Kobo.</p></div>
+      <form class="ss-device" data-device><label>Reader <select name="screen"></select></label><label class="radio"><input type="checkbox" name="gray"> Black and white</label></form>
+    </div>
+    <nav class="ss-tabs">${SS_TABS.map(([k, label]) => `<a href="/store/screensavers?from=${k}" class="chip${k === tab ? " on" : ""}">${label}</a>`).join("")}</nav>
+    <div class="ss-layout">
+      <div class="ss-browse" data-browse><p class="muted">Loading…</p></div>
+      <aside class="ss-preview" data-preview hidden></aside>
+    </div>
+    <details class="fold ss-help"><summary>Putting them on the Kobo</summary>
+      <ol><li>On the Kobo, open <b>WayPoint</b> from the menu and tap <b>Screensavers</b>, then <b>Sync</b>. It copies the pictures switched on here.</li>
+      <li>Go to <b>Settings › Energy saving and privacy</b> and turn on <b>Show book covers full screen</b>.</li>
+      <li>The Kobo picks one at random each time it sleeps. To go back to normal, remove them all here and sync again.</li></ol></details>`;
+
+  let state;
+  try { state = await send("GET", "/api/screensavers"); } catch { app.querySelector("[data-browse]").innerHTML = `<p class="muted">Could not load your screensavers.</p>`; return; }
+  const dev = app.querySelector("[data-device]");
+  dev.elements.screen.innerHTML = state.screens.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} · ${s.w}×${s.h}</option>`).join("");
+  dev.elements.screen.value = state.settings.screen;
+  dev.elements.gray.checked = state.settings.gray;
+  const screenNow = () => state.screens.find((s) => s.id === dev.elements.screen.value) || state.screen;
+  const grayNow = () => dev.elements.gray.checked || !screenNow().colour;
+  dev.onchange = async () => {
+    toast("Redrawing for your reader…");
+    try { state = await send("PUT", "/api/screensavers/settings", { screen: dev.elements.screen.value, gray: dev.elements.gray.checked }); toast("Updated"); } catch { toast("Could not save"); }
+    browse();
+    if (current) show(current.item, current.kind);
+  };
+
+  const browseEl = app.querySelector("[data-browse]");
+  const pane = app.querySelector("[data-preview]");
+  let current = null;
+
+  // The preview frame: a reader with the picture cropped exactly as the server will.
+  function frame(src, look) {
+    const s = screenNow();
+    return `<div class="reader" data-ratio><div class="reader-screen${look.dark ? " dark" : ""}"><img src="${esc(src)}" alt="" referrerpolicy="no-referrer" draggable="false"></div><span class="reader-logo">kobo</span></div>
+      <p class="muted small ss-size">${s.w} × ${s.h}${grayNow() ? " · black and white" : " · colour"}</p>`;
+  }
+
+  function paint(look) {
+    const img = pane.querySelector(".reader-screen img");
+    const scr = pane.querySelector(".reader-screen");
+    if (!img) return;
+    const s = screenNow();
+    scr.style.aspectRatio = `${s.w} / ${s.h}`;
+    img.style.objectFit = look.fit === "fit" ? "contain" : "cover";
+    img.style.objectPosition = `${Math.round(look.fx * 100)}% ${Math.round(look.fy * 100)}%`;
+    img.classList.toggle("gray", grayNow());
+    scr.classList.toggle("dark", !!look.dark);
+  }
+
+  // Drag the picture inside the frame to move the crop.
+  function draggable(look, after) {
+    const scr = pane.querySelector(".reader-screen");
+    const img = scr.querySelector("img");
+    let start = null;
+    scr.onpointerdown = (e) => {
+      if (look.fit === "fit") return;
+      start = { x: e.clientX, y: e.clientY, fx: look.fx, fy: look.fy };
+      scr.setPointerCapture(e.pointerId);
+      scr.classList.add("moving");
+    };
+    scr.onpointermove = (e) => {
+      if (!start || !img.naturalWidth) return;
+      const r = scr.getBoundingClientRect();
+      const scale = Math.max(r.width / img.naturalWidth, r.height / img.naturalHeight);
+      const spareX = img.naturalWidth * scale - r.width, spareY = img.naturalHeight * scale - r.height;
+      if (spareX > 1) look.fx = Math.min(1, Math.max(0, start.fx - (e.clientX - start.x) / spareX));
+      if (spareY > 1) look.fy = Math.min(1, Math.max(0, start.fy - (e.clientY - start.y) / spareY));
+      paint(look);
+    };
+    scr.onpointerup = scr.onpointercancel = () => { if (start) { start = null; scr.classList.remove("moving"); after?.(); } };
+  }
+
+  function controls(look) {
+    return `<div class="ss-controls">
+      <div class="seg" role="group" aria-label="Layout"><button type="button" data-fit="fill" class="${look.fit !== "fit" ? "on" : ""}">Fill screen</button><button type="button" data-fit="fit" class="${look.fit === "fit" ? "on" : ""}">Whole picture</button></div>
+      <div class="seg" role="group" aria-label="Border" ${look.fit === "fit" ? "" : "hidden"} data-paper><button type="button" data-dark="0" class="${look.dark ? "" : "on"}">White border</button><button type="button" data-dark="1" class="${look.dark ? "on" : ""}">Black border</button></div>
+      <p class="muted small" data-hint>${look.fit === "fit" ? "The whole picture shows, with a border." : "Drag the picture to choose what shows."}</p></div>`;
+  }
+
+  function wire(look, changed) {
+    pane.querySelectorAll("[data-fit]").forEach((b) => (b.onclick = () => {
+      look.fit = b.dataset.fit;
+      pane.querySelectorAll("[data-fit]").forEach((x) => x.classList.toggle("on", x === b));
+      pane.querySelector("[data-paper]").hidden = look.fit !== "fit";
+      pane.querySelector("[data-hint]").textContent = look.fit === "fit" ? "The whole picture shows, with a border." : "Drag the picture to choose what shows.";
+      paint(look); changed?.();
+    }));
+    pane.querySelectorAll("[data-dark]").forEach((b) => (b.onclick = () => {
+      look.dark = b.dataset.dark === "1";
+      pane.querySelectorAll("[data-dark]").forEach((x) => x.classList.toggle("on", x === b));
+      paint(look); changed?.();
+    }));
+    draggable(look, changed);
+    paint(look);
+  }
+
+  function open() {
+    pane.hidden = false;
+    document.body.classList.add("ss-sheet");
+    pane.querySelector("[data-close]").onclick = close;
+    if (matchMedia("(max-width: 860px)").matches) pane.scrollTop = 0;
+  }
+  function close() { pane.hidden = true; current = null; document.body.classList.remove("ss-sheet"); browseEl.querySelectorAll(".ss-thumb.on").forEach((t) => t.classList.remove("on")); }
+
+  // kind "mine": a saved screensaver. Otherwise a picture found elsewhere.
+  function show(item, kind) {
+    current = { item, kind };
+    if (kind === "mine") {
+      const look = { fit: item.fit, dark: item.dark, fx: item.fx, fy: item.fy };
+      pane.innerHTML = `<button class="btn icon ss-close" data-close aria-label="Close">×</button>
+        ${frame(`/api/screensavers/${enc(item.id)}/image?r=${item.rev}`, { fit: "fill", dark: false })}
+        <h2>${esc(item.title)}</h2>${item.credit ? `<p class="muted small">${esc(item.credit)}${item.link ? ` · <a href="${esc(item.link)}" target="_blank" rel="noopener noreferrer">source</a>` : ""}</p>` : ""}
+        <label class="radio"><input type="checkbox" data-on ${item.on ? "checked" : ""}> On my Kobo</label>
+        <details class="ss-recrop"><summary class="btn">Change the crop</summary><div data-editor></div></details>
+        <div class="actions start"><button class="btn" data-remove>Remove</button></div>`;
+      open();
+      // The saved picture is already cropped; show it as is.
+      const img = pane.querySelector(".reader-screen img");
+      pane.querySelector(".reader-screen").style.aspectRatio = `${screenNow().w} / ${screenNow().h}`;
+      img.style.objectFit = "cover";
+      pane.querySelector("[data-on]").onchange = async (e) => {
+        try { Object.assign(item, await send("PUT", `/api/screensavers/${enc(item.id)}`, { on: e.target.checked })); toast(item.on ? "Goes to the Kobo" : "Kept here only"); browse(); } catch { toast("Could not save"); }
+      };
+      pane.querySelector("[data-remove]").onclick = async () => {
+        if (!confirm(`Remove "${item.title}"?`)) return;
+        try { await send("DELETE", `/api/screensavers/${enc(item.id)}`); toast("Removed. Sync WayPoint to clear it from the Kobo."); close(); state.items = state.items.filter((x) => x.id !== item.id); browse(); } catch { toast("Could not remove"); }
+      };
+      pane.querySelector(".ss-recrop").ontoggle = (e) => {
+        if (!e.target.open) return;
+        const ed = pane.querySelector("[data-editor]");
+        ed.innerHTML = `${controls(look)}<button class="btn primary block" data-save>Save crop</button>`;
+        // Edit on the original picture.
+        pane.querySelector(".reader-screen img").src = `/api/screensavers/${enc(item.id)}/source`;
+        wire(look);
+        ed.querySelector("[data-save]").onclick = async () => {
+          try { Object.assign(item, await send("PUT", `/api/screensavers/${enc(item.id)}`, { fit: look.fit, dark: look.dark, fx: look.fx, fy: look.fy })); toast("Saved"); show(item, "mine"); browse(); } catch (err) { toast(err.message || "Could not save"); }
+        };
+      };
+      return;
+    }
+
+    const look = { fit: "fill", dark: false, fx: 0.5, fy: 0.5 };
+    pane.innerHTML = `<button class="btn icon ss-close" data-close aria-label="Close">×</button>
+      ${frame(item.full || item.thumb, look)}
+      <h2>${esc(item.title || "Untitled")}</h2>${item.credit ? `<p class="muted small">${esc(item.credit)}${item.link ? ` · <a href="${esc(item.link)}" target="_blank" rel="noopener noreferrer">source</a>` : ""}</p>` : ""}
+      ${controls(look)}
+      <button class="btn primary block" data-add>Add to my Kobo</button>`;
+    open();
+    wire(look);
+    pane.querySelector("[data-add]").onclick = async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = "Adding…";
+      try {
+        let saved;
+        if (item.blob) saved = await uploadBlob(item.blob, { title: item.title, source: item.source || "upload", ...look });
+        else saved = await send("POST", "/api/screensavers", { url: item.full || item.url, title: item.title, credit: item.credit || "", link: item.link || "", source: item.source || "", ...look });
+        state.items.unshift(saved);
+        toast("Added. Sync WayPoint on your Kobo.");
+        btn.textContent = "Added ✓";
+      } catch (err) { toast(err.message || "Could not add"); btn.disabled = false; btn.textContent = "Add to my Kobo"; }
+    };
+  }
+
+  async function uploadBlob(blob, o) {
+    const q = new URLSearchParams({ title: o.title || "", source: o.source || "", fx: o.fx, fy: o.fy, fit: o.fit, dark: o.dark ? "true" : "false" });
+    const res = await fetch(`/api/screensavers/upload?${q}`, { method: "POST", headers: { "content-type": blob.type || "application/octet-stream" }, body: blob });
+    if (!res.ok) throw new Error((await res.text()) || "Upload failed");
+    return res.json();
+  }
+
+  const thumbs = (list, kind) => `<ul class="ss-grid">${list.map((it, i) => `<li><button class="ss-thumb${kind === "mine" && !it.on ? " off" : ""}" data-i="${i}" type="button">
+      <img src="${esc(kind === "mine" ? `/api/screensavers/${enc(it.id)}/image?r=${it.rev}` : it.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">
+      ${kind === "mine" && !it.on ? `<em>Off</em>` : ""}${kind !== "mine" && it.w && it.h && it.h > it.w ? `<em class="tall">Portrait</em>` : ""}
+      <span>${esc(it.title || "Untitled")}</span></button></li>`).join("")}</ul>`;
+
+  function pickable(list, kind) {
+    browseEl.querySelectorAll(".ss-thumb").forEach((b) => (b.onclick = () => {
+      browseEl.querySelectorAll(".ss-thumb.on").forEach((t) => t.classList.remove("on"));
+      b.classList.add("on");
+      show(list[b.dataset.i], kind);
+    }));
+  }
+
+  async function searchCollection(src, label, hint) {
+    browseEl.innerHTML = `<form class="od-search ss-search"><input name="q" placeholder="${esc(hint)}" autocomplete="off"><button class="btn primary">Search</button></form>
+      <p class="muted small">${esc(label)}</p><div data-results><p class="muted">Loading…</p></div>`;
+    const formEl = browseEl.querySelector("form");
+    const out = browseEl.querySelector("[data-results]");
+    let page = 1, q = "", list = [];
+    const run = async (more) => {
+      if (!more) { page = 1; list = []; out.innerHTML = `<p class="muted">Searching…</p>`; }
+      let r;
+      try { r = await send("GET", `/api/screensavers/find?src=${src}&q=${enc(q)}&page=${page}`); } catch (err) { out.innerHTML = `<p class="muted">${esc(err.message || "The collection did not answer.")}</p>`; return; }
+      list = list.concat(r.items);
+      out.innerHTML = list.length ? thumbs(list, "found") + (r.more ? `<button class="btn more" data-more>More</button>` : "") : `<p class="muted">Nothing found. Try another word.</p>`;
+      pickable(list, "found");
+      out.querySelector("[data-more]")?.addEventListener("click", () => { page++; run(true); });
+    };
+    formEl.onsubmit = (e) => { e.preventDefault(); q = formEl.elements.q.value.trim(); run(false); };
+    run(false);
+  }
+
+  function browse() {
+    const from = tab;
+    if (from === "mine") {
+      const on = state.items.filter((s) => s.on).length;
+      browseEl.innerHTML = state.items.length
+        ? `<p class="count">${plural(state.items.length, "screensaver")} · ${on} on the Kobo</p>${thumbs(state.items, "mine")}`
+        : `<div class="empty-note">No screensavers yet. Find some in <a href="/store/screensavers?from=met">The Met</a>, <a href="/store/screensavers?from=link">ReaderBackdrop</a> or <a href="/store/screensavers?from=books">your own covers</a>.</div>`;
+      pickable(state.items, "mine");
+    } else if (from === "met") {
+      searchCollection("met", "Public-domain art from The Metropolitan Museum of Art. Free to use.", "Search paintings, e.g. waves, forest, Hokusai");
+    } else if (from === "commons") {
+      searchCollection("commons", "Photos and art from Wikimedia Commons. Each picture shows its licence.", "Search, e.g. library, mountains, cat");
+    } else if (from === "link") {
+      browseEl.innerHTML = `<div class="panel ss-link">
+          <h2>From ReaderBackdrop or any page</h2>
+          <p class="muted">Find a screensaver on <a href="https://www.readerbackdrop.com/kobo-clara-screensavers" target="_blank" rel="noopener noreferrer">ReaderBackdrop</a> or another site, copy the page or picture address, and paste it here.</p>
+          <form class="od-search"><input name="url" type="url" placeholder="https://www.readerbackdrop.com/backgrounds/…" autocomplete="off" required><button class="btn primary">Preview</button></form>
+          <div data-peek></div></div>`;
+      const f = browseEl.querySelector("form");
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        const url = f.elements.url.value.trim();
+        const box = browseEl.querySelector("[data-peek]");
+        box.innerHTML = `<p class="muted">Looking…</p>`;
+        try {
+          const r = await send("GET", `/api/screensavers/peek?url=${enc(url)}`);
+          box.innerHTML = "";
+          const host = new URL(url).hostname.replace(/^www\./, "");
+          show({ title: r.title || "", full: r.image, thumb: r.image, url, link: url, credit: host === "readerbackdrop.com" ? "ReaderBackdrop" : host, source: host }, "found");
+        } catch (err) { box.innerHTML = `<p class="muted">${esc(err.message || "Nothing found there.")}</p>`; }
+      };
+    } else if (from === "books") {
+      const withCovers = books.slice().sort((a, b) => b.last - a.last || b.added - a.added).slice(0, 60);
+      const list = withCovers.map((b) => ({ id: b.id, title: b.title, thumb: cover(b.id, 300, 450), full: cover(b.id, 1200, 1800), source: "cover", w: 2, h: 3 }));
+      browseEl.innerHTML = list.length ? `<p class="count">Covers from your library, most recent reads first.</p>${thumbs(list, "found")}` : `<div class="empty-note">No books yet.</div>`;
+      browseEl.querySelectorAll(".ss-thumb").forEach((b) => (b.onclick = async () => {
+        browseEl.querySelectorAll(".ss-thumb.on").forEach((t) => t.classList.remove("on"));
+        b.classList.add("on");
+        const it = list[b.dataset.i];
+        try { const blob = await (await fetch(it.full)).blob(); show({ ...it, blob }, "found"); } catch { toast("Could not load that cover"); }
+      }));
+    } else if (from === "upload") {
+      browseEl.innerHTML = `<label class="dropzone ss-drop"><span class="drop-icon"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg></span><b>Drop a picture</b><span class="muted">or <u>choose one</u> · JPEG or PNG, up to 25 MB</span><input type="file" accept="image/jpeg,image/png"></label>`;
+      const drop = browseEl.querySelector(".ss-drop");
+      const take = (file) => {
+        if (!file || !/^image\/(jpeg|png)$/.test(file.type)) { toast("Use a JPEG or PNG picture"); return; }
+        const url = URL.createObjectURL(file);
+        show({ title: file.name.replace(/\.[^.]+$/, ""), full: url, thumb: url, blob: file, source: "upload" }, "found");
+      };
+      drop.querySelector("input").onchange = (e) => take(e.target.files[0]);
+      drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+      drop.ondragleave = () => drop.classList.remove("over");
+      drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); take(e.dataTransfer.files[0]); };
+    }
+  }
+  browse();
 }

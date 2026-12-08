@@ -84,7 +84,7 @@ impl Book {
     pub fn download_url(&self, format: &str) -> DownloadUrl {
         DownloadUrl {
             Format: format.to_string(),
-            Size: self.size,
+            Size: super::repair::repaired_size(self).unwrap_or(self.size),
             Url: format!(
                 "{}/{}/download/{book_id}/{book_format}/{filename}",
                 public_base(),
@@ -290,6 +290,11 @@ fn read_book(path: &Path, size: u64, modified: Option<SystemTime>) -> Option<Boo
 
     let filename = file_name(path);
     let id = book_id(&format!("{title}|{author}|{filename}"));
+    // Scanned books (Internet Archive) often carry no title; the file name has it.
+    let title = match path.file_stem().and_then(|s| s.to_str()).map(str::trim) {
+        Some(stem) if !stem.is_empty() && (title.trim().is_empty() || title == "Untitled") => stem.replace('_', " "),
+        _ => title,
+    };
     let series = series_of(&epub).or_else(|| series_from_title(&title));
 
     Some(Book {
@@ -461,6 +466,7 @@ pub async fn refresh(library: Arc<Mutex<LibraryState>>) {
         .filter(|book| !known.contains(&book.id))
         .cloned()
         .collect();
+    super::repair::warm(added.clone());
 
     let prune_path = {
         let mut state = library

@@ -71,6 +71,7 @@ pub async fn start_server() {
         .merge(crate::library::lending::router())
         .merge(crate::library::catalogs::router())
         .merge(crate::library::health::router())
+        .merge(crate::library::screensavers::router())
         .fallback(not_found)
         .layer(middleware::from_fn(accounts::limits::limit))
         .layer(middleware::from_fn(security_headers))

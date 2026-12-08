@@ -1273,3 +1273,51 @@ body:has(.stack-dialog[open]) {
 body.theme-light { --background: #ffffff; --foreground: #1a1a1a; background: #ffffff; color: #1a1a1a; }
 body.theme-sepia { --background: #f4ecd8; --foreground: #4b3a26; background: #f4ecd8; color: #4b3a26; }
 body.theme-dark { --background: #0c0c0d; --foreground: #e8e6e3; background: #0c0c0d; color: #e8e6e3; }
+
+/* ===== Reading room: same paper, ink and red as the kOpen Store ===== */
+.shelf-page {
+  --background: light-dark(#f6f1e7, #14120f);
+  --foreground: light-dark(#1d1a16, #efe7d8);
+  --card: light-dark(#fffdf8, #1c1915);
+  --muted: light-dark(#ece4d4, #2a2620);
+  --muted-foreground: light-dark(#5d554a, #b8ad9b);
+  --faint-foreground: light-dark(#8b8275, #877d6e);
+  --border: light-dark(#e2d9c8, #2e2a24);
+  --input: light-dark(#e2d9c8, #3a352d);
+  --ring: light-dark(#a8231c, #f07a6c);
+  --primary: light-dark(#a8231c, #f07a6c);
+  --primary-foreground: light-dark(#fffdf8, #14120f);
+  --spine: light-dark(#a8231c, #f07a6c);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --plank: light-dark(#b98a55, #4a3a28);
+  background: var(--background);
+  color: var(--foreground);
+}
+.shelf-page ::selection { background: color-mix(in srgb, var(--primary) 25%, transparent); }
+.shelf-head { padding-block-end: 1.1rem; border-block-end: 1px solid var(--border); box-shadow: 0 3px 0 -2px var(--background), 0 4px 0 -2px var(--border); }
+.shelf-head h1 { font-family: var(--serif); font-weight: 500; font-style: italic; letter-spacing: -0.01em; }
+.shelf-head .eyebrow { color: var(--primary); }
+.shelf-head .lede { font-family: var(--serif); color: var(--muted-foreground); }
+.shelf-head .button { border-radius: 10px; background: var(--card); color: var(--foreground); border: 1px solid var(--border); }
+.shelf-head .button:hover { border-color: var(--primary); color: var(--primary); }
+.shelf-search input { border-radius: 10px; background: var(--card); }
+.shelf-search input:focus { border-color: var(--primary); }
+.shelf-grid { row-gap: clamp(1.8rem, 3.5vw, 2.6rem); }
+/* a wooden ledge under each row of covers */
+.book .cover-box::before {
+  content: ""; position: absolute; z-index: 0; pointer-events: none;
+  inset-inline: -1.1rem; inset-block-end: -9px; height: 9px;
+  background: linear-gradient(var(--plank), color-mix(in srgb, var(--plank) 70%, #000));
+  box-shadow: 0 6px 10px -6px rgb(0 0 0 / 0.45);
+}
+.book .cover { border-radius: 2px 4px 4px 2px; }
+.book .cover-box:hover .cover { transform: translateY(-4px) rotate(-0.6deg); }
+.shelf-page .book { gap: 0.95rem; }
+.shelf-page .book .name { font-family: var(--serif); font-weight: 500; }
+.stack-dialog { background: var(--card); color: var(--foreground); border: 1px solid var(--border); border-radius: 12px; }
+.stack-dialog h2 { font-family: var(--serif); font-weight: 500; font-style: italic; }
+@media (monochrome), (update: slow) {
+  .shelf-page { --background: #fff; --foreground: #000; --card: #fff; --muted: #fff; --border: #000; --primary: #000; --spine: #000; --plank: #000; }
+  .book .cover-box::before { box-shadow: none; height: 3px; inset-block-end: -5px; }
+  .book .cover, .book .cover-box:hover .cover { box-shadow: 0 0 0 1px #000; transform: none; transition: none; }
+}

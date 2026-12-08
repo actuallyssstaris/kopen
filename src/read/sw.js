@@ -1,4 +1,4 @@
-const SHELL = "kopen-shell-v16";
+const SHELL = "kopen-shell-v17";
 const BOOK = "kopen-book-";
 const PRECACHE = [
   "/offline",
@@ -15,6 +15,7 @@ const STATIC = [
   "/reader.js",
   "/pwa.js",
   "/shelf.js",
+  "/i18n.js",
   "/manifest.webmanifest",
   "/icon-",
   "/favicon",

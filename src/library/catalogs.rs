@@ -60,7 +60,7 @@ fn public_ip(ip: IpAddr) -> bool {
 
 /// Fetch a URL on the open internet only. The address is resolved once,
 /// checked, and pinned so the request cannot be steered at this network.
-async fn get_public(url: &Url, limit: usize) -> Result<(String, Vec<u8>, Url), String> {
+pub(crate) async fn get_public(url: &Url, limit: usize) -> Result<(String, Vec<u8>, Url), String> {
     let mut url = url.clone();
     for _ in 0..5 {
         if !matches!(url.scheme(), "https" | "http") {
@@ -313,8 +313,19 @@ async fn search_url(feed: &Url) -> Option<String> {
     if href.contains("{searchTerms}") {
         return Some(href);
     }
-    // Some catalogs (Gutenberg) point at a description that is gone; plain ?query= works there.
-    let guess = format!("{href}{}query={{searchTerms}}", if href.contains('?') { '&' } else { '?' });
+    // Some catalogs (Gutenberg) point at a description that is gone. Their own search
+    // feed (a link with "search" in its path) still takes ?query=.
+    let own = doc.root_element().children()
+        .filter(|c| c.tag_name().name() == "link" && c.attribute("rel") != Some("search"))
+        .filter_map(|c| c.attribute("href"))
+        .map(|h| abs(&base, h))
+        .find(|h| Url::parse(h).is_ok_and(|u| u.path().contains("search")))
+        .and_then(|h| Url::parse(&h).ok())
+        .map(|mut u| { u.set_query(None); u.to_string() });
+    let guess = match own {
+        Some(s) => format!("{s}?query={{searchTerms}}"),
+        None => format!("{href}{}query={{searchTerms}}", if href.contains('?') { '&' } else { '?' }),
+    };
     let Some(desc) = Url::parse(&href).ok() else { return Some(guess) };
     let Ok((_, body, base)) = get_public(&desc, MAX_FEED).await else { return Some(guess) };
     let text = String::from_utf8_lossy(&body);
@@ -475,7 +486,8 @@ async fn archive_search(Query(q): Query<ArchiveQuery>) -> Response {
     };
     let text = |x: &Value| match x {
         Value::Array(a) => a.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>().join(", "),
-        x => x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string().trim_matches('"').to_string()),
+        Value::Null => String::new(),
+        x =>x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string().trim_matches('"').to_string()),
     };
     let items: Vec<_> = v["response"]["docs"].as_array().into_iter().flatten().filter_map(|d| {
         let id = d["identifier"].as_str()?;

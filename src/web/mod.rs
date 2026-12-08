@@ -24,6 +24,7 @@ use crate::{
 const PAGE: &str = include_str!("store.html");
 const STYLE: &str = include_str!("store.css");
 const SCRIPT: &str = include_str!("store.js");
+const I18N: &str = include_str!("i18n.js");
 
 pub fn create_web_router() -> Router<Arc<Mutex<LibraryState>>> {
     Router::new()
@@ -31,6 +32,7 @@ pub fn create_web_router() -> Router<Arc<Mutex<LibraryState>>> {
         .route("/store/{*rest}", get(page))
         .route("/store.css", get(style))
         .route("/store.js", get(script))
+        .route("/i18n.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], I18N).into_response() }))
         .route("/api/books", get(books))
         .route("/api/books/{id}/review", put(review))
         .route("/api/collections", get(collections).post(new_collection))

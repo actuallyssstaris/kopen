@@ -116,8 +116,16 @@ async fn handle_file_download(
     let Some(book) = book else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let book_path = book.path.clone();
 
-    let size = match tokio::fs::metadata(&book.path).await {
+    let path = {
+        let book = book.clone();
+        tokio::task::spawn_blocking(move || super::repair::servable(&book))
+            .await
+            .unwrap_or_else(|_| book_path.clone())
+    };
+
+    let size = match tokio::fs::metadata(&path).await {
         Ok(metadata) => metadata.len(),
         Err(error) => {
             warn!("cannot stat {}: {error}", book.path.display());
@@ -139,7 +147,7 @@ async fn handle_file_download(
 
     let length = (end + 1).saturating_sub(start);
 
-    let mut file = match tokio::fs::File::open(&book.path).await {
+    let mut file = match tokio::fs::File::open(&path).await {
         Ok(file) => file,
         Err(error) => {
             warn!("cannot read {}: {error}", book.path.display());

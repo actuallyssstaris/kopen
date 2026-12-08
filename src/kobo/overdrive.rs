@@ -136,6 +136,32 @@ fn rewrite(text: &str, prefix: &str) -> String {
     out
 }
 
+/// Page-relative addresses ("/Content/x.css") must also come back through kOpen.
+fn rewrite_root(text: &str, prefix: &str, host: &str) -> String {
+    let mut out = text.to_string();
+    for attr in ["href=", "src=", "action=", "url("] {
+        for quote in ["\"", "'", ""] {
+            let from = format!("{attr}{quote}/");
+            let to = format!("{attr}{quote}{prefix}/{host}/");
+            let mut done = String::with_capacity(out.len());
+            let mut rest = out.as_str();
+            while let Some(at) = rest.find(&from) {
+                done.push_str(&rest[..at]);
+                let after = &rest[at + from.len()..];
+                if after.starts_with('/') {
+                    done.push_str(&from);
+                } else {
+                    done.push_str(&to);
+                }
+                rest = after;
+            }
+            done.push_str(rest);
+            out = done;
+        }
+    }
+    out
+}
+
 pub async fn forward(Path((host, path)): Path<(String, String)>, request: Request) -> Response {
     if !enabled() || !allowed(&host) {
         return StatusCode::NOT_FOUND.into_response();
@@ -174,9 +200,11 @@ pub async fn forward(Path((host, path)): Path<(String, String)>, request: Reques
     }));
 
     let kind = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
-    let textual = kind.contains("json") || kind.contains("html") || kind.contains("javascript") || kind.contains("xml");
+    let textual = kind.contains("json") || kind.contains("html") || kind.contains("css") || kind.contains("javascript") || kind.contains("xml");
     let body = if textual {
-        Body::from(rewrite(&String::from_utf8_lossy(&bytes), &prefix))
+        let text = rewrite(&String::from_utf8_lossy(&bytes), &prefix);
+        let text = if kind.contains("html") || kind.contains("css") { rewrite_root(&text, &prefix, &host) } else { text };
+        Body::from(text)
     } else {
         Body::from(bytes)
     };
@@ -187,7 +215,11 @@ pub async fn forward(Path((host, path)): Path<(String, String)>, request: Reques
             continue;
         }
         let value = match name {
-            "location" => HeaderValue::from_str(&rewrite(v.to_str().unwrap_or(""), &prefix)).unwrap_or(v.clone()),
+            "location" => {
+                let l = v.to_str().unwrap_or("");
+                let l = if l.starts_with('/') && !l.starts_with("//") { format!("{prefix}/{host}{l}") } else { rewrite(l, &prefix) };
+                HeaderValue::from_str(&l).unwrap_or(v.clone())
+            }
             "set-cookie" => {
                 let kept: Vec<_> = v.to_str().unwrap_or("").split(';')
                     .filter(|p| !p.trim().to_ascii_lowercase().starts_with("domain="))
@@ -214,6 +246,7 @@ mod tests {
 
     #[test]
     fn masks_and_rewrites() {
+        assert_eq!(rewrite_root(r#"<link href="/C/a.css"><a href="//x.org">"#, "P", "h.overdrive.com"), r#"<link href="P/h.overdrive.com/C/a.css"><a href="//x.org">"#);
         assert_eq!(mask_tokens(r#"{"access_token":"abc","x":1}"#), r#"{"access_token":"***","x":1}"#);
         assert_eq!(mask_tokens("pin=1234&a=b"), "pin=***&a=b");
         assert_eq!(rewrite("go https://a.overdrive.com/x and https://example.org", "P"), "go P/a.overdrive.com/x and https://example.org");

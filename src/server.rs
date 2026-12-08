@@ -195,7 +195,12 @@ async fn security_headers(
     let kobo = path.contains("/kobo/v1/");
     let book_file = path.starts_with("/read/") && path.contains("/res/");
     let reader = path.starts_with("/read");
+    // Proxied OverDrive pages carry their own inline scripts.
+    let capture = crate::kobo::overdrive::enabled() && path.contains("/od/");
     let mut response = next.run(request).await;
+    if capture {
+        return response;
+    }
     let headers = response.headers_mut();
 
     if kobo {

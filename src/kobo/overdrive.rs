@@ -149,7 +149,8 @@ fn rewrite(text: &str, prefix: &str) -> String {
 /// Page-relative addresses ("/Content/x.css") must also come back through kOpen.
 fn rewrite_root(text: &str, prefix: &str, host: &str) -> String {
     let mut out = text.to_string();
-    for attr in ["href=", "src=", "action=", "url("] {
+    // Script strings too, like url: '/v2/device/...'.
+    for attr in ["href=", "src=", "action=", "url(", "url: ", "redirect = ", "href = "] {
         for quote in ["\"", "'", ""] {
             let from = format!("{attr}{quote}/");
             let to = format!("{attr}{quote}{prefix}/{host}/");

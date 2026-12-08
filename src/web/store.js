@@ -612,8 +612,10 @@ async function add() {
     <div class="page-head"><h1>Add books</h1>${up.reviewed ? `<p class="muted">An admin checks each book before it joins the library.</p>` : ""}</div>
     <label class="dropzone" data-drop>
       <input type="file" accept=".epub,.kepub,.cbz,.pdf" multiple>
+      <span class="drop-icon" aria-hidden="true"><svg viewBox="0 0 48 48" width="56" height="56" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10h12a6 6 0 0 1 4 1.6A6 6 0 0 1 28 10h12v26H28a4 4 0 0 0-4 4 4 4 0 0 0-4-4H8z"/><path d="M24 31V18m-5 5 5-5 5 5"/></svg></span>
       <b>Drop books here</b>
-      <span class="muted">or click to choose · EPUB, CBZ, PDF</span>
+      <span class="muted">or <u>choose files</u> from this device</span>
+      <span class="types"><i>EPUB</i><i>KEPUB</i><i>CBZ</i><i>PDF</i></span>
     </label>
     <ul class="uploads"></ul>${waiting}`;
 
@@ -624,7 +626,8 @@ async function add() {
   const upload = async (files) => {
     for (const file of files) {
       const li = document.createElement("li");
-      li.innerHTML = `<span>${esc(file.name)}</span><em>Uploading…</em>`;
+      li.className = "busy";
+      li.innerHTML = `<span class="file-badge">${esc((file.name.split(".").pop() || "").slice(0, 5))}</span><span class="file-name">${esc(file.name)}<small>${size(file.size)}</small></span><em>Uploading…</em>`;
       out.prepend(li);
       const body = new FormData();
       body.append("file", file);

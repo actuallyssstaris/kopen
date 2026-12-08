@@ -149,6 +149,12 @@ fn rewrite(text: &str, prefix: &str) -> String {
 /// Page-relative addresses ("/Content/x.css") must also come back through kOpen.
 fn rewrite_root(text: &str, prefix: &str, host: &str) -> String {
     let mut out = text.to_string();
+    // Any quoted path under OverDrive's own roots, wherever a script builds it.
+    for root in ["account/", "v2/", "Content/", "connect/"] {
+        for quote in ["\"", "'"] {
+            out = out.replace(&format!("{quote}/{root}"), &format!("{quote}{prefix}/{host}/{root}"));
+        }
+    }
     // Script strings too, like url: '/v2/device/...'.
     for attr in ["href=", "src=", "action=", "url(", "url: ", "redirect = ", "href = "] {
         for quote in ["\"", "'", ""] {
@@ -214,7 +220,7 @@ pub async fn forward(Path((host, path)): Path<(String, String)>, request: Reques
     let textual = kind.contains("json") || kind.contains("html") || kind.contains("css") || kind.contains("javascript") || kind.contains("xml");
     let body = if textual {
         let text = rewrite(&String::from_utf8_lossy(&bytes), &prefix);
-        let text = if kind.contains("html") || kind.contains("css") { rewrite_root(&text, &prefix, &host) } else { text };
+        let text = if kind.contains("html") || kind.contains("css") || kind.contains("javascript") { rewrite_root(&text, &prefix, &host) } else { text };
         Body::from(text)
     } else {
         Body::from(bytes)

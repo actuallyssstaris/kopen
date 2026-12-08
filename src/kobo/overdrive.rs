@@ -198,6 +198,18 @@ pub async fn forward(Path((host, path)): Path<(String, String)>, request: Reques
 
     let mut out = client().request(method.clone(), &url);
     for (k, v) in &in_headers {
+        if ["referer", "origin"].contains(&k.as_str()) {
+            // Sites check these; give back the real address, not this server's.
+            let s = v.to_str().unwrap_or("");
+            let real = s.strip_prefix(&format!("{prefix}/")).map(|r| format!("https://{r}"));
+            if let Some(real) = real {
+                let real = if k == "origin" { real.split('/').take(3).collect::<Vec<_>>().join("/") } else { real };
+                out = out.header(k, real);
+            } else if k == "origin" {
+                out = out.header(k, format!("https://{host}"));
+            }
+            continue;
+        }
         if !["host", "content-length", "accept-encoding", "connection"].contains(&k.as_str()) {
             out = out.header(k, v);
         }

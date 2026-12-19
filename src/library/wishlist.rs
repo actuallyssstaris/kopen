@@ -31,6 +31,45 @@ pub struct Wish {
     #[serde(default)]
     pub note: String,
     pub added: u64,
+    /// The library book it points at, when wished from a Kobo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub book: Option<String>,
+}
+
+/// Book ids on a user's list that came from (or match) the Kobo, with the date added.
+pub fn kobo_items(user: &str) -> Vec<(String, u64)> {
+    all()
+        .iter()
+        .filter(|w| w.user == user)
+        .filter_map(|w| Some((w.book.clone()?, w.added)))
+        .collect()
+}
+
+pub fn kobo_add(user: &str, book: &str, title: &str, author: &str) {
+    let mut wishes = all();
+    if wishes.iter().any(|w| w.user == user && w.book.as_deref() == Some(book)) {
+        return;
+    }
+    wishes.push(Wish {
+        id: accounts::random_hex(1)[..12].to_string(),
+        user: user.to_string(),
+        title: title.chars().take(300).collect(),
+        author: author.chars().take(300).collect(),
+        cover_id: None,
+        note: String::new(),
+        added: now(),
+        book: Some(book.to_string()),
+    });
+    save(&wishes);
+}
+
+pub fn kobo_remove(user: &str, book: &str) {
+    let mut wishes = all();
+    let before = wishes.len();
+    wishes.retain(|w| !(w.user == user && w.book.as_deref() == Some(book)));
+    if wishes.len() != before {
+        save(&wishes);
+    }
 }
 
 fn file() -> PathBuf {
@@ -74,6 +113,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/wishlist/{id}", delete(remove))
         .route("/api/wishlist/{id}/added", axum::routing::post(fulfilled))
         .route("/api/openlibrary", get(find))
+        .route("/api/wishlist-settings", get(settings).put(set_settings))
 }
 
 fn username(id: &str) -> String {
@@ -132,6 +172,7 @@ async fn add(Json(form): Json<WishForm>) -> Response {
         cover_id: form.cover_id.filter(|c| *c > 0),
         note: form.note.trim().chars().take(1000).collect(),
         added: now(),
+        book: None,
     };
     wishes.push(wish.clone());
     save(&wishes);
@@ -178,6 +219,9 @@ async fn find(Query(query): Query<FindQuery>) -> Response {
     if accounts::current().is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    if !open_search() {
+        return (StatusCode::FORBIDDEN, "Your admin limited wishes to books in the store.").into_response();
+    }
     if query.q.trim().len() < 2 {
         return Json(Vec::<()>::new()).into_response();
     }
@@ -194,4 +238,44 @@ pub fn of(user: &str) -> Vec<serde_json::Value> {
         .filter(|w| w.user == user)
         .map(|w| json!({ "title": w.title, "author": w.author, "note": w.note, "added": w.added }))
         .collect()
+}
+
+// Admin choice: wish for any book (Open Library search) or only for books in this store.
+fn settings_file() -> PathBuf {
+    data_dir().join("wishlist-settings.json")
+}
+
+fn open_search() -> bool {
+    fs::read(settings_file())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("scope").and_then(|s| s.as_str()).map(|s| s != "store"))
+        .unwrap_or(true)
+}
+
+async fn settings() -> Response {
+    if accounts::current().is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(json!({ "scope": if open_search() { "all" } else { "store" } })).into_response()
+}
+
+#[derive(Deserialize)]
+struct SettingsForm {
+    scope: String,
+}
+
+async fn set_settings(Json(form): Json<SettingsForm>) -> Response {
+    let Some(me) = accounts::current() else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if !me.admin {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let scope = if form.scope == "store" { "store" } else { "all" };
+    let _ = fs::create_dir_all(data_dir());
+    if fs::write(settings_file(), json!({ "scope": scope }).to_string()).is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Could not save.").into_response();
+    }
+    Json(json!({ "scope": scope })).into_response()
 }

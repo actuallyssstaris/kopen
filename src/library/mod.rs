@@ -10,6 +10,8 @@ pub mod retention;
 pub mod wishlist;
 pub mod lending;
 pub mod catalogs;
+pub mod adobe;
+pub mod lcp;
 pub mod health;
 pub mod repair;
 

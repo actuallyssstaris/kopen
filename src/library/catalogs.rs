@@ -39,6 +39,7 @@ pub fn router() -> Router<Lib> {
         .route("/api/lending/opds", get(browse))
         .route("/api/lending/opds/get", post(fetch_book))
         .route("/api/lending/overdrive", get(overdrive))
+        .route("/api/lending/overdrive/find", get(overdrive_find))
         .route("/api/lending/archive", get(archive_search))
         .route("/api/lending/archive/get", post(archive_get))
 }
@@ -47,7 +48,7 @@ fn bad(code: StatusCode, text: &str) -> Response {
     (code, text.to_string()).into_response()
 }
 
-fn public_ip(ip: IpAddr) -> bool {
+pub(crate) fn public_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => !(v4.is_private() || v4.is_loopback() || v4.is_link_local()
             || v4.is_broadcast() || v4.is_unspecified() || v4.is_documentation()
@@ -61,6 +62,13 @@ fn public_ip(ip: IpAddr) -> bool {
 /// Fetch a URL on the open internet only. The address is resolved once,
 /// checked, and pinned so the request cannot be steered at this network.
 pub(crate) async fn get_public(url: &Url, limit: usize) -> Result<(String, Vec<u8>, Url), String> {
+    get_public_as(url, limit, None).await
+}
+
+/// The same, signed in with a library card (HTTP Basic). The card is only
+/// sent to the host it was first asked for, never across a redirect.
+pub(crate) async fn get_public_as(url: &Url, limit: usize, login: Option<&(String, String)>) -> Result<(String, Vec<u8>, Url), String> {
+    let first = url.host_str().map(str::to_string);
     let mut url = url.clone();
     for _ in 0..5 {
         if !matches!(url.scheme(), "https" | "http") {
@@ -80,9 +88,14 @@ pub(crate) async fn get_public(url: &Url, limit: usize) -> Result<(String, Vec<u
             .user_agent("kOpen")
             .build()
             .map_err(|_| "Client error.")?;
-        let mut resp = client
+        let mut req = client
             .get(url.clone())
-            .header("accept", "application/opds+json, application/atom+xml;q=0.9, */*;q=0.5")
+            .header("accept", "application/opds+json, application/atom+xml;q=0.9, application/vnd.readium.lcp.license.v1.0+json;q=0.9, */*;q=0.5");
+        if let Some((user, pass)) = login.filter(|_| url.host_str().map(str::to_string) == first) {
+            // No user name: an OAuth token from the library's own sign-in page.
+            req = if user.is_empty() { req.bearer_auth(pass) } else { req.basic_auth(user, Some(pass)) };
+        }
+        let mut resp = req
             .send()
             .await
             .map_err(|_| "The library did not answer.")?;
@@ -107,6 +120,26 @@ pub(crate) async fn get_public(url: &Url, limit: usize) -> Result<(String, Vec<u
     Err("Too many redirects.".into())
 }
 
+/// An empty PUT to a public address (an LCP early return).
+pub(crate) async fn put_public(url: &Url) -> Result<(), String> {
+    let host = url.host_str().ok_or("No host.")?.to_string();
+    let port = url.port_or_known_default().unwrap_or(443);
+    let addr: SocketAddr = tokio::net::lookup_host((host.as_str(), port))
+        .await
+        .map_err(|_| "Could not find that site.")?
+        .find(|a| public_ip(a.ip()))
+        .ok_or("That address is not on the public internet.")?;
+    let client = reqwest::Client::builder()
+        .resolve(&host, addr)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
+        .user_agent("kOpen")
+        .build()
+        .map_err(|_| "Client error.")?;
+    let resp = client.put(url.clone()).send().await.map_err(|_| "The library did not answer.")?;
+    if resp.status().is_success() { Ok(()) } else { Err(format!("The library said {}.", resp.status().as_u16())) }
+}
+
 fn library(id: &str) -> Option<lending::Library> {
     lending::library(id)
 }
@@ -124,6 +157,11 @@ struct Entry {
     open_type: String,
     /// Must be borrowed: open on the library's site.
     borrow: String,
+    /// The shelf it sits on in an OPDS 2 home page, and that shelf's full list.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    group: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    group_url: String,
 }
 
 struct Feed {
@@ -178,7 +216,9 @@ fn parse_atom(text: &str, base: &Url) -> Option<Feed> {
                     entry.open = href;
                     entry.open_type = kind.to_string();
                 }
-            } else if rel.contains("acquisition") {
+            } else if rel.ends_with("acquisition/sample") || rel.ends_with("acquisition/preview") {
+                continue;
+            } else if rel.contains("acquisition") && (entry.borrow.is_empty() || kind.contains("lcp")) {
                 entry.borrow = href;
             } else if kind.contains("opds-catalog") || kind.contains("atom") {
                 entry.nav = href;
@@ -202,15 +242,24 @@ fn parse_json(v: &Value, base: &Url) -> Feed {
     for n in v["navigation"].as_array().into_iter().flatten() {
         feed.entries.push(Entry { title: s(&n["title"]), nav: abs(base, &s(&n["href"])), ..Default::default() });
     }
-    let groups = v["groups"].as_array().into_iter().flatten().flat_map(|g| g["publications"].as_array().into_iter().flatten());
-    for p in v["publications"].as_array().into_iter().flatten().chain(groups) {
+    let none = Value::Null;
+    let groups = v["groups"].as_array().into_iter().flatten().flat_map(|g| g["publications"].as_array().into_iter().flatten().map(move |p| (g, p)));
+    for (g, p) in v["publications"].as_array().into_iter().flatten().map(|p| (&none, p)).chain(groups) {
         let m = &p["metadata"];
+        // A Kobo can't play audiobooks.
+        let audio = m["@type"].as_str().is_some_and(|t| t.to_lowercase().contains("audiobook"))
+            || p["links"].as_array().into_iter().flatten().any(|l| l["href"].as_str().is_some_and(|h| h.contains("-audio/")));
+        if audio {
+            continue;
+        }
         let author = match &m["author"] {
             Value::Array(a) => a.iter().map(|x| x["name"].as_str().or(x.as_str()).unwrap_or("").to_string()).collect::<Vec<_>>().join(", "),
             Value::Object(o) => o.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
             x => s(x),
         };
-        let mut entry = Entry { title: s(&m["title"]), author, summary: s(&m["description"]).chars().take(400).collect(), ..Default::default() };
+        let group_url = g["links"].as_array().into_iter().flatten().find(|l| l["rel"] == "self" || l["rel"] == "http://opds-spec.org/featured")
+            .map(|l| abs(base, &s(&l["href"]))).unwrap_or_default();
+        let mut entry = Entry { title: s(&m["title"]), author, summary: s(&m["description"]).chars().take(400).collect(), group: s(&g["metadata"]["title"]), group_url, ..Default::default() };
         for i in p["images"].as_array().into_iter().flatten().take(1) {
             entry.cover = abs(base, &s(&i["href"]));
         }
@@ -221,7 +270,9 @@ fn parse_json(v: &Value, base: &Url) -> Feed {
             if rel.ends_with("acquisition/open-access") && usable(&kind) {
                 entry.open = href;
                 entry.open_type = kind;
-            } else if rel.contains("acquisition") {
+            } else if rel.ends_with("acquisition/sample") || rel.ends_with("acquisition/preview") {
+                continue;
+            } else if rel.contains("acquisition") && (entry.borrow.is_empty() || kind.contains("lcp")) {
                 entry.borrow = href;
             }
         }
@@ -244,12 +295,15 @@ struct BrowseQuery {
     library: String,
     url: Option<String>,
     q: Option<String>,
+    /// Browse signed in with this card, for catalogs behind a login.
+    card: Option<String>,
 }
 
 async fn browse(Query(q): Query<BrowseQuery>) -> Response {
-    if accounts::current().is_none() {
+    let Some(me) = accounts::current() else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
+    };
+    let login = q.card.as_deref().and_then(|c| super::lcp::login_for(c, &me.id));
     let Some(lib) = library(&q.library).filter(|l| l.kind == "opds") else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -269,8 +323,9 @@ async fn browse(Query(q): Query<BrowseQuery>) -> Response {
             None => return bad(StatusCode::BAD_REQUEST, "This catalog has no search."),
         };
     }
-    let (kind, body, final_url) = match get_public(&target, MAX_FEED).await {
+    let (kind, body, final_url) = match get_public_as(&target, MAX_FEED, login.as_ref()).await {
         Ok(r) => r,
+        Err(e) if e.contains("401") => return bad(StatusCode::UNAUTHORIZED, "This catalog needs your card. Sign the card in first."),
         Err(e) => return bad(StatusCode::BAD_GATEWAY, &e),
     };
     let text = String::from_utf8_lossy(&body);
@@ -577,4 +632,62 @@ mod tests {
         }
         assert!(public_ip("1.1.1.1".parse().unwrap()));
     }
+}
+
+#[derive(Deserialize)]
+struct FindQuery {
+    q: String,
+}
+
+const FINDER: &str = "https://libraryfinder.api.overdrive.com";
+
+/// Every library on OverDrive, through OverDrive's public library finder
+/// (the one the Kobo's own OverDrive screen uses). Admins pick one to add.
+async fn overdrive_find(Query(q): Query<FindQuery>) -> Response {
+    if !accounts::current().is_some_and(|w| w.admin) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let words = q.q.trim();
+    if words.len() < 2 {
+        return Json(json!([])).into_response();
+    }
+    let client = match reqwest::Client::builder().timeout(Duration::from_secs(20)).user_agent("kOpen").build() {
+        Ok(c) => c,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let Ok(found) = client
+        .post(format!("{FINDER}/v2/branches/search"))
+        .json(&json!({ "query": { "q": words } }))
+        .send()
+        .await
+    else {
+        return bad(StatusCode::BAD_GATEWAY, "OverDrive's library finder did not answer.");
+    };
+    let Ok(found) = found.json::<Value>().await else {
+        return bad(StatusCode::BAD_GATEWAY, "OverDrive's library finder sent something unreadable.");
+    };
+    let mut systems: Vec<(u64, String)> = Vec::new();
+    for b in found["branches"].as_array().into_iter().flatten() {
+        let place = [&b["city"], &b["region"], &b["country"]].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", ");
+        for id in b["systemIds"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
+            if !systems.iter().any(|(s, _)| *s == id) && systems.len() < 12 {
+                systems.push((id, place.clone()));
+            }
+        }
+    }
+    let mut out: Vec<Value> = Vec::new();
+    for (id, place) in systems {
+        let one = async {
+            let s: Value = client.get(format!("{FINDER}/v2/systems/{id}")).send().await.ok()?.json().await.ok()?;
+            let site = s["links"].as_array()?.iter().find(|l| l["name"] == "DigitalLibraryUrl")?["url"].as_str()?.to_string();
+            let site = if site.starts_with("http") { site } else { format!("https://{site}") };
+            Some(json!({
+                "name": s["name"], "place": place, "type": s["type"],
+                "url": site, "website_id": s["websiteId"].as_u64().map(|n| n.to_string()).unwrap_or_default(),
+                "logo": s["styling"]["logos"][0]["sourceUrl"],
+            }))
+        };
+        out.extend(one.await);
+    }
+    Json(out).into_response()
 }

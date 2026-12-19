@@ -7,7 +7,6 @@ use crate::{
 
 use super::{
     library::create_library_router,
-    models::{AuthDeviceRequest, AuthDeviceResponse},
     shelf, store,
 };
 
@@ -15,8 +14,8 @@ use axum::{
     body::Bytes,
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
-    routing::{any, get, post},
-    Json, Router,
+    routing::{any, get},
+    Router,
 };
 use serde_json::Value;
 use tracing::info;
@@ -26,6 +25,15 @@ const INITIALIZATION_DATA: &str = include_str!("./data/initialization.json");
 pub fn create_kobo_router() -> Router<Arc<Mutex<LibraryState>>> {
     if store::enabled() {
         info!("kobo store: on, unknown requests go to storeapi.kobo.com");
+
+        if super::capture::enabled() {
+            info!("kobo capture: on, writing store traffic to DATA_DIR/capture");
+            return Router::new()
+                .route("/initialization", get(handle_store_initialization))
+                .nest("/library", create_library_router())
+                .fallback(store::forward)
+                .layer(axum::middleware::from_fn(super::capture::log));
+        }
 
         return Router::new()
             .route("/initialization", get(handle_store_initialization))
@@ -38,25 +46,17 @@ pub fn create_kobo_router() -> Router<Arc<Mutex<LibraryState>>> {
             .fallback(store::forward);
     }
 
+    info!("kobo store: off, kOpen answers every Kobo service itself");
     Router::new()
-        .route("/auth/device", post(handle_auth_device))
-        .route("/user/profile", get(stub))
-        .route("/user/loyalty/benefits", get(stub))
-        .route("/user/recommendations", get(stub))
-        .route("/deals", get(stub))
-        .route("/products/{*_}", get(stub))
-        .route("/analytics/{*_}", get(stub).post(stub))
-        .route("/affiliate", get(stub))
+        .merge(super::standalone::routes())
         .route("/initialization", get(handle_initialization))
-        .route("/user/wishlist", get(stub))
+        .route("/products", any(shelf::products))
+        .route("/products/{*rest}", any(shelf::products))
+        .route("/user/recommendations", get(shelf::empty_page))
+        .route("/user/recommendations/{*_}", get(shelf::empty_page))
+        .route("/user/reviews", get(shelf::user_reviews))
         .nest("/library", create_library_router())
-}
-
-async fn handle_auth_device(Json(_): Json<AuthDeviceRequest>) -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        Json(AuthDeviceResponse::sample()),
-    )
+        .fallback(stub)
 }
 
 async fn handle_initialization() -> Response {
@@ -111,6 +111,7 @@ fn initialization() -> String {
         .get_or_init(|| {
             let mut root: Value =
                 serde_json::from_str(INITIALIZATION_DATA).unwrap_or(Value::Null);
+            localize(&mut root, TOKEN_SLOT);
             patch_with(&mut root, TOKEN_SLOT);
             root.to_string()
         })
@@ -118,6 +119,40 @@ fn initialization() -> String {
 }
 
 const TOKEN_SLOT: &str = "__kopen_token__";
+
+// Without the store, nothing should reach Kobo: its API comes to us and its
+// web pages open kOpen instead.
+fn localize(root: &mut Value, key: &str) {
+    let base = public_base();
+    let api = format!("{base}/{key}/kobo/v1");
+    let Some(resources) = root.get_mut("Resources").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for value in resources.values_mut() {
+        let Some(text) = value.as_str() else { continue };
+        let local = if let Some(rest) = text.strip_prefix("https://storeapi.kobo.com/v1") {
+            format!("{api}{rest}")
+        } else if [
+            "kobo.com",
+            "kobobooks.com",
+            "kbdownload1-a.akamaihd.net",
+            "rakuten.co.jp",
+            "zopim.com",
+        ]
+        .iter()
+        .any(|host| {
+            text.split("//")
+                .nth(1)
+                .and_then(|rest| rest.split(['/', ':']).next())
+                .is_some_and(|h| h == *host || h.ends_with(&format!(".{host}")))
+        }) {
+            format!("{base}/")
+        } else {
+            continue;
+        };
+        *value = Value::String(local);
+    }
+}
 
 fn patch(root: &mut Value) {
     patch_with(root, &crate::accounts::token());

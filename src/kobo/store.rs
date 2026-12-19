@@ -113,3 +113,12 @@ pub fn without_gzip(headers: &HeaderMap) -> HeaderMap {
     headers.remove(header::ACCEPT_ENCODING);
     headers
 }
+
+/// A plain GET for Kobo's other services, such as the update check.
+pub async fn plain_get(url: &str) -> Option<String> {
+    let reply = client().get(url).send().await.ok()?;
+    if !reply.status().is_success() {
+        return None;
+    }
+    reply.text().await.ok()
+}

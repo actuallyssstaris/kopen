@@ -28,7 +28,7 @@ fn books(library: &Arc<Mutex<LibraryState>>) -> Arc<Vec<Book>> {
     crate::library::owners::filter(&library.books)
 }
 
-fn product(book: &Book) -> Value {
+pub fn product(book: &Book) -> Value {
     let id = book.id;
     let mut product = json!({
         "Id": id,

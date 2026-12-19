@@ -561,12 +561,14 @@ async function admin() {
       ${providers.length ? providers.map((p) => `<div class="line"><span>${esc(p.name)}<br><em class="muted">callback ${esc(p.callback)}</em></span><button class="btn" data-provider="${esc(p.id)}">${p.enabled ? "Turn off" : "Turn on"}</button></div>`).join("")
         : `<p class="muted">None set up. Add <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code>, <code>OIDC_CLIENT_SECRET</code> or <code>GITHUB_CLIENT_ID</code>, <code>GITHUB_CLIENT_SECRET</code> to the server's environment.</p>`}
     </section>
+    <section class="panel"><h2>Kobo updates</h2><p class="muted">Which firmware Kobos get when they check. Turn on <b>Let kOpen choose updates</b> in WayPoint on each Kobo.</p><div data-upgrade><p class="muted">Loading…</p></div></section>
     <section class="panel"><h2>Activity</h2><p class="muted">Recent admin actions and failed sign-ins.</p>
       ${audit.length ? audit.slice(0, 30).map((a) => `<div class="line"><span><b>${esc(a.action)}</b> ${esc(a.detail)}<br><em class="muted">${esc(a.who)}</em></span><em class="muted">${ago(a.t)}</em></div>`).join("") : `<p class="muted">Nothing yet.</p>`}
     </section>`;
   send("GET", "/api/admin/health").then((h) => { const el = app.querySelector("[data-health]"); if (el) el.innerHTML = `<p>kOpen ${esc(h.version)} · up ${Math.floor(h.uptime / 3600)} h · ${h.books} books · ${h.users} people · library ${h.library_mb} MB · data ${h.data_mb} MB · mail ${h.mail ? "on" : "off"} · manga conversion ${h.kcc ? "on" : "off"}</p>${h.overdrive_capture ? `<p><b>OverDrive capture is on.</b> The Kobo's OverDrive goes through kOpen and is logged.</p>` : ""}`; }).catch(() => {});
 
   const act = async (fn) => { try { await fn(); admin(); } catch (e) { toast(e.message); } };
+  upgradePanel();
   app.querySelector("input[name=quota]").onchange = (e) => act(() => send("PUT", "/api/admin/settings", { quota_mb: Math.max(0, parseInt(e.target.value, 10) || 0) }));
   app.querySelectorAll("[data-quota]").forEach((b) => (b.onclick = () => {
     const v = prompt("Storage for this member in MB. 0 = no limit, empty = use the default.", b.dataset.now);
@@ -678,7 +680,7 @@ function route() {
   window.scrollTo(0, 0);
   document.querySelector(".me").open = false;
   const tab = TABS[parts[0]] ?? (parts.length ? "-" : "");
-  document.querySelectorAll(".tabs a, .dock a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
+  document.querySelectorAll(".tabs a, .dock a, .icons > a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
 
   if (!parts.length) return home();
   switch (parts[0]) {
@@ -907,17 +909,23 @@ function editBox(b) {
 
 async function wishlist() {
   title("Wishlist");
+  const admin = !document.querySelector("[data-admin-only]")?.hidden;
+  const { scope } = await send("GET", "/api/wishlist-settings").catch(() => ({ scope: "all" }));
+  const open = scope !== "store";
   app.innerHTML = `<div class="page-head"><h1>Wishlist</h1><p class="muted">Books you'd like to read. Admins see every wish and can add the book to the library.</p></div>
-    <section class="panel"><form class="wish-find"><input name="q" placeholder="Search Open Library by title or author" autocomplete="off"><button class="btn primary">Search</button></form><div data-found></div></section>
+    ${admin ? `<section class="panel wish-scope"><h2>What people can wish for</h2><label class="radio"><input type="radio" name="scope" value="all"${open ? " checked" : ""}> Any book (searches Open Library, even books not on this server)</label><label class="radio"><input type="radio" name="scope" value="store"${open ? "" : " checked"}> Only books in this store</label></section>` : ""}
+    <section class="panel"><form class="wish-find"><input name="q" placeholder="${open ? "Search Open Library by title or author" : "Search books in this store"}" autocomplete="off"><button class="btn primary">Search</button></form><div data-found></div></section>
     <section class="panel"><h2>Wished for</h2><div data-wishes><p class="muted">Loading…</p></div></section>`;
+  app.querySelectorAll("[name=scope]").forEach((r) => (r.onchange = async () => {
+    try { await send("PUT", "/api/wishlist-settings", { scope: r.value }); toast("Saved"); wishlist(); } catch (err) { toast(err.message || "Could not save"); }
+  }));
   const wishes = app.querySelector("[data-wishes]");
   const ol = (id) => `https://covers.openlibrary.org/b/id/${id}-S.jpg`;
   const draw = async () => {
     let list;
     try { list = await send("GET", "/api/wishlist"); } catch { wishes.innerHTML = `<p class="muted">Could not load.</p>`; return; }
     if (!list.length) { wishes.innerHTML = `<p class="muted">Nothing yet. Search above to add a book.</p>`; return; }
-    const admin = !document.querySelector("[data-admin-only]")?.hidden;
-    wishes.innerHTML = list.map((w) => `<div class="line found">${w.cover_id ? `<img src="${ol(w.cover_id)}" alt="">` : ""}<span><b>${esc(w.title)}</b><br><em class="muted">${esc(w.author)}${w.username && !w.mine ? " · wished by " + esc(w.username) : ""} · ${when(w.added)}</em></span><span class="actions">${admin ? `<button class="btn" data-done="${esc(w.id)}">Added to library</button>` : ""}<button class="btn" data-drop="${esc(w.id)}">Remove</button></span></div>`).join("");
+    wishes.innerHTML = list.map((w) => `<div class="line found">${w.cover_id ? `<img src="${ol(w.cover_id)}" alt="">` : ""}<span><b>${esc(w.title)}</b><br><em class="muted">${esc(w.author)}${w.username && !w.mine ? " · " + t("wished by") + " " + esc(w.username) : ""} · ${when(w.added)}</em></span><span class="actions">${admin ? `<button class="btn" data-done="${esc(w.id)}">Added to library</button>` : ""}<button class="btn" data-drop="${esc(w.id)}">Remove</button></span></div>`).join("");
     wishes.querySelectorAll("[data-drop]").forEach((b) => (b.onclick = async () => { await send("DELETE", `/api/wishlist/${enc(b.dataset.drop)}`).catch(() => {}); draw(); }));
     wishes.querySelectorAll("[data-done]").forEach((b) => (b.onclick = async () => { await send("POST", `/api/wishlist/${enc(b.dataset.done)}/added`).catch(() => {}); toast("They'll get a notice"); draw(); }));
   };
@@ -929,8 +937,9 @@ async function wishlist() {
     if (q.length < 2) return;
     found.innerHTML = `<p class="muted">Searching…</p>`;
     let list;
-    try { list = await send("GET", `/api/openlibrary?q=${enc(q)}`); } catch { found.innerHTML = `<p class="muted">Open Library did not answer.</p>`; return; }
-    const have = (c) => books.some((b) => b.title.toLowerCase() === String(c.title).toLowerCase());
+    if (open) { try { list = await send("GET", `/api/openlibrary?q=${enc(q)}`); } catch { found.innerHTML = `<p class="muted">Open Library did not answer.</p>`; return; } }
+    else { const ql = q.toLowerCase(); list = books.filter((b) => (b.title + " " + (b.author || "")).toLowerCase().includes(ql)).slice(0, 30).map((b) => ({ title: b.title, author: b.author || "" })); }
+    const have = (c) => open && books.some((b) => b.title.toLowerCase() === String(c.title).toLowerCase());
     found.innerHTML = list.length ? list.map((c, i) => `<div class="line found">${c.cover_id ? `<img src="${ol(c.cover_id)}" alt="">` : ""}<span><b>${esc(c.title)}</b><br><em class="muted">${esc(c.author ?? "")}${c.year ? " · " + esc(c.year) : ""}</em></span><span class="actions">${have(c) ? `<em class="muted">In the library</em>` : `<button class="btn" data-wish="${i}">Add to wishlist</button>`}</span></div>`).join("") : `<p class="muted">Nothing found.</p>`;
     found.querySelectorAll("[data-wish]").forEach((b) => (b.onclick = async () => {
       const c = list[b.dataset.wish];
@@ -964,6 +973,7 @@ const daysLeft = (t) => Math.max(0, Math.ceil((t - Date.now() / 1000) / 86400));
 const ADD_MSG = { ok: "Added. Sync your Kobo.", converted: "Added. Sync your Kobo.", queued: "Sent for review", quota: "Not enough space left", forbidden: "You can't add books" };
 
 async function borrowPage() {
+  await finishLibrarySignIn();
   title("openDrive");
   app.innerHTML = `<div class="od-hero"><div><h1>openDrive</h1><p>Borrow from your libraries. Loans land on your Kobo and go back on their own when due.</p></div><div class="od-stats" data-stats></div></div>
     <div data-lend><p class="muted">Loading…</p></div>`;
@@ -974,7 +984,7 @@ async function borrowPage() {
     try { d = await send("GET", "/api/lending"); } catch { box.innerHTML = `<p class="muted">Could not load openDrive.</p>`; return; }
     const carded = new Set(d.cards.map((c) => c.library));
     const loose = d.libraries.filter((l) => !carded.has(l.id));
-    stats.innerHTML = [["Loans", d.loans.length], ["Holds", d.holds.length], ["Cards", d.cards.length]].map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join("");
+    stats.innerHTML = [["Loans", d.loans.length + (d.remote || []).length], ["Holds", d.holds.length], ["Cards", d.cards.length]].map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join("");
 
     const loans = d.loans.map((l) => {
       const left = daysLeft(l.due);
@@ -998,24 +1008,39 @@ async function borrowPage() {
 
     box.innerHTML = `
       ${d.loans.length ? `<section class="od-sec"><h2>On loan</h2><div class="loans">${loans}</div></section>` : ""}
+      ${(d.remote || []).length ? `<section class="od-sec"><h2>${esc(t("From your libraries"))}</h2>${d.remote.map((l) => `<div class="line">${tile(l.title)}<span><b>${esc(l.title)}</b><br><em class="muted">${esc(l.library)}${l.due ? ` · ${esc(t("due"))} ${when(l.due)}` : ""}</em></span><span class="actions"><button class="btn" data-rreturn="${esc(l.id)}">${esc(t("Return"))}</button></span></div>`).join("")}</section>` : ""}
       ${d.holds.length ? `<section class="od-sec"><h2>Holds</h2><div class="holds">${holds}</div></section>` : ""}
       <section class="od-sec"><h2>Your libraries</h2>
         ${d.cards.length ? `<div class="lib-grid">${cards}</div>` : d.libraries.length ? `<p class="empty-note">Pick a library below to add your card.</p>` : `<div class="empty-note"><b>No libraries yet.</b> ${d.admin ? "Add one below in a tap." : "Ask your admin to set one up."}</div>`}
         ${addCards}
       </section>
+      ${d.cards.some((c) => c.kind === "opds") ? `<section class="od-sec" data-adobe></section>` : ""}
       <div data-catalog></div>
       ${d.admin ? adminLending(d) : ""}`;
+    wireAdobe(box.querySelector("[data-adobe]"), d.cards.filter((c) => c.kind === "opds"));
 
     const on = (sel, fn) => box.querySelectorAll(sel).forEach((b) => (b.onclick = async (e) => { e.preventDefault(); b.disabled = true; try { await fn(b); } catch (err) { toast(err.message || "Failed"); } draw(); }));
     on("[data-renew]", async (b) => { const r = await send("POST", `/api/lending/loans/${enc(b.dataset.renew)}/renew`); toast(`Renewed. Due ${when(r.due)}`); });
+    on("[data-rreturn]", async (b) => { if (confirm(t("Return this book to the library?"))) { await send("POST", `/api/lending/remote/${enc(b.dataset.rreturn)}/return`); toast(t("Returned")); } });
     on("[data-return]", async (b) => { if (confirm("Return this book?")) { await send("POST", `/api/lending/loans/${enc(b.dataset.return)}/return`); toast("Returned"); } });
     on("[data-cancel]", async (b) => { await send("DELETE", `/api/lending/holds/${enc(b.dataset.cancel)}`); toast("Hold cancelled"); });
     on("[data-uncard]", async (b) => { if (confirm("Remove this card?")) await send("DELETE", `/api/lending/cards/${enc(b.dataset.uncard)}`); });
     on("[data-addcard]", async (b) => { await send("POST", "/api/lending/cards", { library: b.dataset.addcard, label: "" }); toast("Card added"); });
     on("[data-unlib]", async (b) => { if (confirm("Remove this library, its cards, loans and holds?")) await send("DELETE", `/api/lending/libraries/${enc(b.dataset.unlib)}`); });
     on("[data-preset]", async (b) => { const p = PRESETS[b.dataset.preset]; await send("POST", "/api/lending/libraries", { name: p.name, kind: p.kind, url: p.url, loan_days: 21, max_loans: 5, max_holds: 5, overdrive_id: "" }); toast(`${p.name} added`); });
-    const submit = (sel, fn) => { const f = box.querySelector(sel); if (f) f.onsubmit = async (e) => { e.preventDefault(); try { await fn(f.elements); draw(); } catch (err) { toast(err.message || "Failed"); } }; };
+    const submit = (sel, fn, stay) => { const f = box.querySelector(sel); if (f) f.onsubmit = async (e) => { e.preventDefault(); try { await fn(f.elements); if (!stay) draw(); } catch (err) { toast(err.message || "Failed"); } }; };
     submit("[data-lib]", async (f) => { await send("POST", "/api/lending/libraries", { name: f.name.value, kind: f.kind.value, url: f.url.value, loan_days: +f.loan_days.value, max_loans: +f.max_loans.value, max_holds: +f.max_holds.value, overdrive_id: f.overdrive_id.value }); toast("Library added"); });
+    submit("[data-odfind]", async (f) => {
+      const out = box.querySelector("[data-odfound]");
+      out.innerHTML = `<p class="muted">${esc(t("Searching…"))}</p>`;
+      const list = await send("GET", `/api/lending/overdrive/find?q=${enc(f.q.value)}`);
+      const have = new Set(d.libraries.map((l) => l.url));
+      out.innerHTML = list.length ? list.map((l, i) => `<div class="line">${tile(l.name)}<span><b>${esc(l.name)}</b><br><em class="muted">${esc(l.place)} · ${esc(l.url)}</em></span><span class="actions">${have.has(l.url) ? `<em class="muted">${esc(t("Added"))}</em>` : `<button class="btn" data-odadd="${i}">${esc(t("Add"))}</button>`}</span></div>`).join("") : `<p class="muted">${esc(t("No OverDrive library found."))}</p>`;
+      out.querySelectorAll("[data-odadd]").forEach((b) => (b.onclick = async () => {
+        const l = list[b.dataset.odadd];
+        try { await send("POST", "/api/lending/libraries", { name: l.name, kind: "overdrive", url: l.url, loan_days: 21, max_loans: 5, max_holds: 5, overdrive_id: l.website_id }); toast(`${l.name} ${t("added")}`); draw(); } catch (err) { toast(err.message || "Failed"); }
+      }));
+    }, true);
     submit("[data-copies]", async (f) => { await send("POST", "/api/lending/copies", { book: f.book.value, library: f.library.value, copies: +f.copies.value }); toast("Saved"); });
     const libForm = box.querySelector("[data-lib]");
     if (libForm) { const sync = () => (libForm.dataset.kind = libForm.elements.kind.value); libForm.elements.kind.onchange = sync; sync(); }
@@ -1031,6 +1056,9 @@ function adminLending(d) {
   const lendable = d.libraries.filter((l) => l.kind === "kopen");
   return `<details class="od-admin"${d.libraries.length ? "" : " open"}><summary><h2>Manage libraries</h2><span class="muted">Admin</span></summary>
     ${presets ? `<h3>Quick add</h3><div class="presets">${presets}</div>` : ""}
+    <h3>Find an OverDrive library</h3><p class="muted">Every library on OverDrive and Libby. Search by city or library name.</p>
+    <form class="od-form" data-odfind><label>Library or city<input name="q" required minlength="2" placeholder="Toronto"></label><button class="btn">Search</button></form>
+    <div data-odfound></div>
     ${d.libraries.length ? `<h3>Libraries</h3>${d.libraries.map((l) => `<div class="line">${tile(l.name)}<span><b>${esc(l.name)}</b><br><em class="muted">${esc(KINDS[l.kind])}${l.kind === "kopen" ? ` · ${l.loan_days} days · ${l.max_loans} loans · ${l.max_holds} holds` : ` · ${esc(l.url)}`}</em></span><span class="actions"><button class="btn" data-unlib="${esc(l.id)}">Remove</button></span></div>`).join("")}` : ""}
     <h3>Add a library</h3>
     <form class="od-form" data-lib>
@@ -1078,6 +1106,108 @@ async function browse(card, redraw) {
   }));
 }
 
+// A catalog behind a login: the card number and PIN stay on this server and
+// are never shown again.
+function cardLogin(card) {
+  if (card.kind !== "opds") return "";
+  if (card.signed_in) return `<p class="muted card-login">${esc(t("Signed in with your card."))} <button class="link" data-logout>${esc(t("Sign out"))}</button></p>`;
+  return `<div class="card-login" data-login><p class="muted">${esc(t("Checking how this library signs you in…"))}</p></div>`;
+}
+
+// Libraries sign people in two ways: card number and PIN here, or their own
+// sign-in page (OAuth). That page hands back a token, either straight to
+// this page or as an address the person pastes in.
+async function wireLogin(root, card, again) {
+  const out = root.querySelector("[data-logout]");
+  if (out) out.onclick = async () => { await send("DELETE", `/api/lending/cards/${enc(card.id)}/login`); card.signed_in = false; again(); };
+  const box = root.querySelector("[data-login]");
+  if (!box) return;
+  const save = async (body) => {
+    try { await send("PUT", `/api/lending/cards/${enc(card.id)}/login`, body); card.signed_in = true; toast(t("Signed in")); again(); }
+    catch (err) { toast(err.message || "Failed"); }
+  };
+  let how = { kind: "basic" };
+  try { how = await send("GET", `/api/lending/cards/${enc(card.id)}/signin`); } catch {}
+  box.innerHTML = `<form class="od-form" data-basic><label>${esc(t("Card number"))}<input name="card" required autocomplete="username"></label>
+    <label>${esc(t("PIN or password"))}<input name="pin" type="password" required autocomplete="current-password"></label>
+    <button class="btn">${esc(t("Sign in"))}</button></form>`;
+  const f = box.querySelector("[data-basic]");
+  f.onsubmit = (e) => { e.preventDefault(); save({ card: f.elements.card.value, pin: f.elements.pin.value }); };
+  if (how.kind === "oauth") {
+    // Fallback when the library's page needs more than a card and PIN.
+    const back = `${location.origin}${location.pathname}?card=${enc(card.id)}`;
+    const go = `${how.url}${how.url.includes("?") ? "&" : "?"}redirect_uri=${enc(back)}&state=${enc(card.id)}`;
+    box.insertAdjacentHTML("beforeend", `<details><summary>${esc(t("Sign in at the library instead"))}</summary>
+      <a class="btn" href="${esc(go)}" target="_blank" rel="noopener">${esc(t("Open the library's sign-in page"))}</a>
+      <form class="od-form" data-paste><label>${esc(t("If the library ends on an address starting with opds://, paste it here"))}<input name="token" required autocomplete="off"></label><button class="btn">${esc(t("Save"))}</button></form></details>`);
+    const p = box.querySelector("[data-paste]");
+    p.onsubmit = (e) => { e.preventDefault(); save({ token: p.elements.token.value }); };
+  }
+}
+
+// Library books for a Kobo come locked to an Adobe ID (now ByteBooks ID):
+// kOpen signs in to it once to download them.
+async function wireAdobe(sec, cards = []) {
+  if (!sec) return;
+  let s = { ready: false };
+  try { s = await send("GET", "/api/lending/adobe"); } catch {}
+  const head = `<h2>${esc(t("Adobe ID"))}</h2>`;
+  if (s.ready) {
+    sec.innerHTML = `${head}<p class="muted">${esc(t("Library books download for"))} <b>${esc(s.id || "")}</b>. ${esc(s.source === "kobo" ? t("kOpen uses the authorization your Kobo already has, so it opens them as they are.") : t("Authorize your Kobo with the same ID in Adobe Digital Editions to open them."))} <button class="link" data-adobeout>${esc(t("Remove"))}</button></p>`;
+    sec.innerHTML += cards.map((c) => `<p><button class="btn" data-adobesync="${esc(c.id)}">${esc(t("Bring my current loans"))}: ${esc(c.name || "")}</button></p>`).join("");
+    sec.querySelector("[data-adobeout]").onclick = async () => { if (confirm(t("Stop downloading library books for this Adobe ID?"))) { await send("DELETE", "/api/lending/adobe"); wireAdobe(sec, cards); } };
+    sec.querySelectorAll("[data-adobesync]").forEach((b) => b.onclick = async () => {
+      b.disabled = true; b.textContent = t("Working…");
+      try {
+        const r = await send("POST", `/api/lending/cards/${encodeURIComponent(b.dataset.adobesync)}/adobe-sync`);
+        toast(r.added.length ? `${t("Sent to your Kobo")}: ${r.added.join(", ")}` : r.failed.length ? r.failed[0].error : t("Nothing new to bring"));
+      } catch (e) { toast(e.message || String(e)); }
+      wireAdobe(sec, cards);
+    });
+    return;
+  }
+  sec.innerHTML = `${head}<p class="muted">${esc(t("Your Kobo opens library books locked to an Adobe ID (now called ByteBooks ID). Sign in once so kOpen can download them."))}</p>
+    <form class="od-form" data-adobein><label>${esc(t("Email"))}<input name="username" type="email" required autocomplete="username"></label>
+    <label>${esc(t("Password"))}<input name="password" type="password" required autocomplete="current-password"></label>
+    <button class="btn primary">${esc(t("Sign in"))}</button></form>`;
+  sec.insertAdjacentHTML("beforeend", `<details data-kobodrm><summary>${esc(t("Use the authorization my Kobo already has"))}</summary>
+    <p class="muted">${esc(t("If your Kobo is already authorized with your Adobe ID, kOpen can use that instead of signing in again. Plug it in and pick these three files from the reader:"))}</p>
+    <form class="od-form" data-kobodrmform><label>.adobe-digital-editions/activation.xml<input name="activation" type="file" required></label>
+    <label>.adobe-digital-editions/device.xml<input name="device" type="file" required></label>
+    <label>.kobo/device.salt.conf<input name="salt" type="file" required></label>
+    <button class="btn">${esc(t("Use it"))}</button></form></details>`);
+  const k = sec.querySelector("[data-kobodrmform]");
+  k.onsubmit = async (e) => {
+    e.preventDefault();
+    const b = k.querySelector("button"); b.disabled = true; b.textContent = t("Working…");
+    const body = new FormData();
+    for (const name of ["activation", "device", "salt"]) body.append(name, k.elements[name].files[0]);
+    try {
+      const r = await fetch("/api/lending/adobe/kobo", { method: "PUT", body, credentials: "same-origin" });
+      if (!r.ok) throw new Error((await r.text()) || t("Failed"));
+      toast(t("kOpen now uses your Kobo\u2019s authorization")); wireAdobe(sec, cards);
+    } catch (err) { toast(err.message || "Failed"); b.disabled = false; b.textContent = t("Use it"); }
+  };
+  const f = sec.querySelector("[data-adobein]");
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const b = f.querySelector("button"); b.disabled = true; b.textContent = t("Signing in…");
+    try { await send("PUT", "/api/lending/adobe", { username: f.elements.username.value, password: f.elements.password.value }); toast(t("Signed in")); wireAdobe(sec); }
+    catch (err) { toast(err.message || "Failed"); b.disabled = false; b.textContent = t("Sign in"); }
+  };
+}
+
+// Back from a library's sign-in page: keep the token, then tidy the address.
+async function finishLibrarySignIn() {
+  const q = new URLSearchParams(location.search);
+  const h = new URLSearchParams(location.hash.slice(1));
+  const token = h.get("access_token") || q.get("access_token");
+  const card = q.get("card") || h.get("state") || q.get("state");
+  if (!token || !card) return;
+  history.replaceState(null, "", location.pathname);
+  try { await send("PUT", `/api/lending/cards/${enc(card)}/login`, { token }); toast(t("Signed in")); } catch (err) { toast(err.message || "Failed"); }
+}
+
 function openCard(card, redraw) {
   if (card.kind === "kopen") return browse(card, redraw);
   if (card.kind === "opds") return opds(card, null, null, []);
@@ -1085,13 +1215,26 @@ function openCard(card, redraw) {
   if (card.kind === "archive") return iaSearch(card);
 }
 
+// A catalog home page with shelves: a few books per shelf and a link to the rest.
+function groupedItems(items, card) {
+  const shelves = new Map();
+  for (const it of items) {
+    const k = it[0].group || "";
+    if (!shelves.has(k)) shelves.set(k, []);
+    shelves.get(k).push(it);
+  }
+  return [...shelves].map(([name, list]) => `<section class="cat-shelf">
+      <div class="cat-shelf-head"><h3>${esc(name || t("Books"))}</h3>${list[0][0].group_url ? `<button class="link" data-group="${esc(list[0][0].group_url)}">${esc(t("See all"))} ›</button>` : ""}</div>
+      <div class="cat-grid">${list.slice(0, 6).map(([e, i]) => bookTile(realCover(e.cover, e.title, e.author), e.title, e.author, "", e.open ? `<button class="btn primary" data-free="${i}">${esc(t("Add free"))}</button>` : e.borrow && card.signed_in ? `<button class="btn primary" data-borrow="${i}">${esc(t("Borrow"))}</button>` : e.borrow ? `<a class="btn" href="${esc(e.borrow)}" target="_blank" rel="noopener">${esc(t("Borrow at library"))}</a>` : "")).join("")}</div></section>`).join("");
+}
+
 async function opds(card, url, q, trail) {
   const panel = shelfPanel(card, `<p class="muted">Loading…</p>`);
   const body = panel.querySelector("[data-body]");
   if (!trail.length) panel.scrollIntoView({ behavior: "smooth" });
   let f;
-  try { f = await send("GET", `/api/lending/opds?library=${enc(card.library)}${url ? `&url=${enc(url)}` : ""}${q ? `&q=${enc(q)}` : ""}`); }
-  catch (err) { body.innerHTML = `<p class="empty-note">${esc(err.message || "Could not load.")}</p>`; return; }
+  try { f = await send("GET", `/api/lending/opds?library=${enc(card.library)}${url ? `&url=${enc(url)}` : ""}${q ? `&q=${enc(q)}` : ""}${card.signed_in ? `&card=${enc(card.id)}` : ""}`); }
+  catch (err) { body.innerHTML = `<p class="empty-note">${esc(err.message || "Could not load.")}</p>${cardLogin(card)}`; wireLogin(body, card, () => opds(card, url, q, trail)); return; }
   // Gutenberg lists books as links to a book page; its cover and EPUB addresses are fixed, so skip that step.
   for (const e of f.entries) {
     const g = /gutenberg\.org\/ebooks\/(\d+)(?:\.opds)?\/?$/.exec(e.nav || "");
@@ -1105,16 +1248,27 @@ async function opds(card, url, q, trail) {
   const search = f.search || q ? `<form class="od-search" data-q><input name="q" placeholder="Search ${esc(card.name)}" value="${esc(q || "")}"><button class="btn primary">Search</button></form>` : "";
   const items = f.entries.map((e, i) => [e, i]).filter(([e]) => e.open || e.borrow || (bookish && e.nav));
   const menus = bookish ? [] : navs;
-  body.innerHTML = `${search}${crumbs}
+  body.innerHTML = `${cardLogin(card)}${search}${crumbs}
     ${menus.length ? `<div class="cat-menu">${menus.map(([e, i]) => `<button data-nav="${i}"><b>${esc(e.title)}</b>${e.author ? `<em>${esc(e.author)}</em>` : ""}<span>›</span></button>`).join("")}</div>` : ""}
-    ${items.length ? `<div class="cat-grid">${items.map(([e, i]) => bookTile(realCover(e.cover, e.title, e.author), e.title, e.author, "", e.open ? `<button class="btn primary" data-free="${i}">Add free</button>` : e.borrow ? `<a class="btn" href="${esc(e.borrow)}" target="_blank" rel="noopener">Borrow at library</a>` : `<button class="btn" data-nav="${i}">Open</button>`)).join("")}</div>` : ""}
+    ${items.some(([e]) => e.group) ? groupedItems(items, card) : items.length ? `<div class="cat-grid">${items.map(([e, i]) => bookTile(realCover(e.cover, e.title, e.author), e.title, e.author, "", e.open ? `<button class="btn primary" data-free="${i}">Add free</button>` : e.borrow && card.signed_in ? `<button class="btn primary" data-borrow="${i}">Borrow</button>` : e.borrow ? `<a class="btn" href="${esc(e.borrow)}" target="_blank" rel="noopener">Borrow at library</a>` : `<button class="btn" data-nav="${i}">Open</button>`)).join("")}</div>` : ""}
     ${!menus.length && !items.length ? `<p class="empty-note">Nothing here.</p>` : ""}
     ${f.next ? `<button class="btn more" data-next>More</button>` : ""}`;
   body.querySelectorAll("[data-nav]").forEach((b) => (b.onclick = () => opds(card, f.entries[b.dataset.nav].nav, null, here)));
+  body.querySelectorAll("[data-group]").forEach((b) => (b.onclick = () => opds(card, b.dataset.group, null, here)));
   body.querySelectorAll("[data-crumb]").forEach((b) => (b.onclick = () => { const c = here[b.dataset.crumb]; opds(card, c.url, null, here.slice(0, +b.dataset.crumb)); }));
   body.querySelector("[data-next]")?.addEventListener("click", () => opds(card, f.next, null, trail));
   const form = body.querySelector("[data-q]");
   if (form) form.onsubmit = (e) => { e.preventDefault(); const v = form.elements.q.value.trim(); if (v) opds(card, here[0].url, v, here.slice(0, 1)); };
+  wireLogin(body, card, () => opds(card, url, q, trail));
+  body.querySelectorAll("[data-borrow]").forEach((b) => (b.onclick = async () => {
+    const e = f.entries[b.dataset.borrow];
+    b.disabled = true; b.textContent = t("Borrowing…");
+    try {
+      const r = await send("POST", "/api/lending/remote/borrow", { card: card.id, url: e.borrow, title: e.title });
+      toast(r.adobe_error ? `${t("Borrowed, but only as LCP (Kobo can't open it):")} ${r.adobe_error}` : r.due ? `${t("Borrowed. Due")} ${when(r.due)}` : ADD_MSG[r.status] ?? t("Borrowed"));
+      b.textContent = t("Borrowed ✓");
+    } catch (err) { toast(err.message || "Failed"); b.disabled = false; b.textContent = t("Borrow"); }
+  }));
   body.querySelectorAll("[data-free]").forEach((b) => (b.onclick = async () => {
     const e = f.entries[b.dataset.free];
     b.disabled = true; b.textContent = "Adding…";
@@ -1531,4 +1685,28 @@ async function screensavers(params) {
     }
   }
   browse();
+}
+
+async function upgradePanel() {
+  const el = app.querySelector("[data-upgrade]");
+  if (!el) return;
+  let s;
+  try { s = await send("GET", "/api/upgrade-settings"); } catch { el.innerHTML = `<p class="muted">${esc(t("Could not load."))}</p>`; return; }
+  const opt = (v, label) => `<label class="line"><span><input type="radio" name="upg" value="${v}" ${s.mode === v ? "checked" : ""}> ${esc(t(label))}</span></label>`;
+  el.innerHTML = `${opt("block", "Block updates")}${opt("kobo", "Pass on Kobo's updates")}${opt("custom", "Offer my own firmware")}
+    <div data-upg-custom ${s.mode === "custom" ? "" : "hidden"}>
+      <input name="upg-url" placeholder="https://…/kobo-update-x.y.z.zip" value="${esc(s.url || "")}">
+      <input name="upg-version" placeholder="${esc(t("Version, e.g. 4.47.0"))}" value="${esc(s.version || "")}">
+      <input name="upg-notes" placeholder="${esc(t("Release notes address (optional)"))}" value="${esc(s.notes || "")}">
+      <button class="btn" data-upg-save>${esc(t("Save"))}</button>
+    </div>`;
+  const save = async (mode) => {
+    const body = { mode, url: el.querySelector("[name=upg-url]").value.trim(), version: el.querySelector("[name=upg-version]").value.trim(), notes: el.querySelector("[name=upg-notes]").value.trim() };
+    try { await send("PUT", "/api/upgrade-settings", body); toast(t("Saved.")); upgradePanel(); } catch (e) { toast(e.message); }
+  };
+  el.querySelectorAll("[name=upg]").forEach((r) => (r.onchange = () => {
+    if (r.value === "custom") el.querySelector("[data-upg-custom]").hidden = false;
+    else save(r.value);
+  }));
+  el.querySelector("[data-upg-save]").onclick = () => save("custom");
 }

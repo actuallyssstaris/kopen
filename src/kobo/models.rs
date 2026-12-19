@@ -3,17 +3,6 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct AuthDeviceRequest {
-    pub AffiliateName: String,
-    pub AppVersion: String,
-    pub ClientKey: String,
-    pub DeviceId: String,
-    pub PlatformId: String,
-    pub SerialNumber: String,
-    pub UserKey: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 pub struct SyncToken {
     pub version: u32,
     pub library: u64,
@@ -50,23 +39,3 @@ impl SyncToken {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct AuthDeviceResponse {
-    pub AccessToken: String,
-    pub RefreshToken: String,
-    pub TokenType: String,
-    pub TrackingId: String,
-    pub UserKey: String,
-}
-
-impl AuthDeviceResponse {
-    pub fn sample() -> Self {
-        Self {
-            AccessToken: String::new(),
-            RefreshToken: "SAMPLE_REFRESH_TOKEN".to_string(),
-            TokenType: "Bearer".to_string(),
-            TrackingId: "SAMPLE_TRACKING_ID".to_string(),
-            UserKey: "SAMPLE_USER_KEY".to_string(),
-        }
-    }
-}

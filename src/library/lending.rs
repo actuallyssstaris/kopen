@@ -173,6 +173,11 @@ impl Store {
     }
 }
 
+/// A card by id.
+pub fn card(id: &str) -> Option<Card> {
+    store().cards.iter().find(|c| c.id == id).cloned()
+}
+
 /// A library by id.
 pub fn library(id: &str) -> Option<Library> {
     store().library(id).cloned()
@@ -346,6 +351,7 @@ async fn overview(State(library): State<Lib>) -> Response {
             "name": lib.map(|l| l.name.clone()).unwrap_or_default(),
             "kind": lib.map(|l| l.kind.clone()).unwrap_or_default(),
             "url": lib.map(|l| l.url.clone()).unwrap_or_default(),
+            "signed_in": super::lcp::signed_in(&c.id),
         })
     }).collect();
     let loans: Vec<_> = s.loans.iter().filter(|l| l.user == me.id).map(|l| {
@@ -370,6 +376,7 @@ async fn overview(State(library): State<Lib>) -> Response {
     Json(json!({
         "libraries": s.libraries.iter().map(library_json).collect::<Vec<_>>(),
         "cards": cards, "loans": loans, "holds": holds, "admin": me.admin,
+        "remote": super::lcp::of(&me.id).iter().map(|l| json!({ "id": l.id, "title": l.title, "due": l.due, "start": l.start, "library": s.card_library(&l.card).map(|x| x.name.clone()).unwrap_or_default() })).collect::<Vec<_>>(),
     }))
     .into_response()
 }
@@ -492,6 +499,7 @@ async fn remove_card(Path(id): Path<String>) -> Response {
         return bad("Return this card's loans first.");
     }
     s.cards.retain(|c| c.id != id);
+    super::lcp::forget(&id);
     s.holds.retain(|h| h.card != id);
     save(&s);
     StatusCode::NO_CONTENT.into_response()

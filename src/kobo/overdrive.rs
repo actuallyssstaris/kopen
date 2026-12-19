@@ -64,7 +64,7 @@ fn masked(name: &str, value: &str) -> String {
     }
 }
 
-fn header_log(headers: &HeaderMap) -> Value {
+pub(crate) fn header_log(headers: &HeaderMap) -> Value {
     let map: serde_json::Map<String, Value> = headers
         .iter()
         .map(|(k, v)| (k.to_string(), Value::String(masked(k.as_str(), v.to_str().unwrap_or("<binary>")))))
@@ -72,7 +72,7 @@ fn header_log(headers: &HeaderMap) -> Value {
     Value::Object(map)
 }
 
-fn body_log(bytes: &[u8]) -> Value {
+pub(crate) fn body_log(bytes: &[u8]) -> Value {
     let cut = &bytes[..bytes.len().min(64 * 1024)];
     match std::str::from_utf8(cut) {
         Ok(text) => Value::String(mask_tokens(text)),

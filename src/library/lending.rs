@@ -718,6 +718,34 @@ pub fn of(user: &str) -> serde_json::Value {
         })).collect::<Vec<_>>(),
     })
 }
+/// The id the reader's OverDrive screens use for a book. Nickel keeps these
+/// in its own `content.ExternalIds` and then asks the store about them, so a
+/// loan only reaches that tab if it carries one. Stable per book.
+pub fn overdrive_id(book: &uuid::Uuid) -> String {
+    let half: [u8; 8] = book.as_bytes()[..8].try_into().unwrap_or([0; 8]);
+
+    format!("od_{}", u64::from_be_bytes(half) % 100_000_000)
+}
+
+/// The book an OverDrive-style id belongs to.
+pub fn by_overdrive_id(id: &str) -> Option<uuid::Uuid> {
+    let s = store();
+    s.loans
+        .iter()
+        .filter_map(|loan| loan.book.parse::<uuid::Uuid>().ok())
+        .find(|book| overdrive_id(book) == id)
+}
+
+/// Is this book on loan to the current person? Those are the ones the reader
+/// should find under OverDrive.
+pub fn on_loan(book: &uuid::Uuid) -> bool {
+    let id = book.to_string();
+    let Some(who) = accounts::current() else {
+        return false;
+    };
+
+    store().loans.iter().any(|loan| loan.book == id && loan.user == who.id)
+}
 
 #[cfg(test)]
 mod tests {
@@ -726,6 +754,15 @@ mod tests {
     fn lib() -> Library {
         Library { id: "L".into(), name: "Town".into(), kind: "kopen".into(), url: String::new(),
             loan_days: 14, max_loans: 3, max_holds: 3, overdrive_id: None }
+    }
+
+    #[test]
+    fn overdrive_ids_are_stable_and_plain() {
+        let book = "0e2a9f6c-1111-4222-8333-444455556666".parse().unwrap();
+        let id = overdrive_id(&book);
+
+        assert_eq!(id, overdrive_id(&book));
+        assert!(id.strip_prefix("od_").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())));
     }
 
     #[test]

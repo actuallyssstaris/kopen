@@ -13,6 +13,7 @@ use axum::{
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::library::lending;
 use crate::library::models::{book_id, Book, LibraryState};
 
 use super::{reviews, store};
@@ -57,6 +58,12 @@ pub fn product(book: &Book) -> Value {
         "Rating": 0,
         "TotalRating": 0,
     });
+
+    // A borrowed book carries the id the reader's OverDrive screens know it by,
+    // so the loan turns up there and not only on the shelf.
+    if lending::on_loan(&id) {
+        product["ExternalIds"] = json!([lending::overdrive_id(&id)]);
+    }
 
     if let Some(rating) = reviews::get(&id.to_string()).and_then(|r| r.rating) {
         product["Rating"] = json!(rating as f64);
@@ -145,7 +152,11 @@ fn matches(book: &Book, query: &str) -> bool {
 }
 
 fn find(books: &[Book], id: &str) -> Option<Book> {
-    let id = id.parse::<Uuid>().ok()?;
+    let id = id
+        .parse::<Uuid>()
+        .ok()
+        .or_else(|| lending::by_overdrive_id(id))?;
+
     books.iter().find(|book| book.id == id).cloned()
 }
 

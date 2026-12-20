@@ -146,7 +146,7 @@ pub struct BookMetadata {
     pub Description: String,
     pub DownloadUrls: Vec<DownloadUrl>,
     pub EntitlementId: Uuid,
-    pub ExternalIds: Vec<ExternalId>,
+    pub ExternalIds: Vec<String>,
     pub Genre: String,
     pub IsEligibleForKoboLove: bool,
     pub IsInternetArchive: bool,
@@ -188,9 +188,6 @@ pub struct DownloadUrl {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct ExternalId {}
-
-#[derive(Debug, Serialize, Deserialize)]
 pub struct PhoneticPronunciations {}
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -227,6 +224,14 @@ impl Entitlement {
         entitlement.BookMetadata.Title = book.title.clone();
         entitlement.BookMetadata.Description = book.description.clone();
         entitlement.BookMetadata.DownloadUrls = book.download_urls();
+
+        // The reader files a loan under OverDrive by this id, and asks the
+        // store about it later by the same one.
+        if crate::library::lending::on_loan(&book.id) {
+            entitlement.BookMetadata.ExternalIds =
+                vec![crate::library::lending::overdrive_id(&book.id)];
+        }
+
         entitlement.BookMetadata.Contributors = vec![book.author.clone()];
         entitlement.BookMetadata.ContributorRoles = vec![ContributorRole {
             Name: book.author.clone(),

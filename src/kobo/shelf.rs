@@ -199,6 +199,13 @@ pub async fn products(
             Some(book) => product(&book),
             None => return StatusCode::NOT_FOUND.into_response(),
         },
+        // The reader asks about books by a library's own id (OverDrive sends
+        // od_<id>). openDrive answers for the ones it holds and returns an
+        // empty page for the rest, so the tab draws instead of waiting.
+        ["books", "external", ids] => {
+            let found: Vec<Book> = ids.split(',').filter_map(|id| find(&books, id.trim())).collect();
+            page(wrapped(found.iter()), query)
+        }
         [ids, "prices"] => {
             let items: Vec<Value> = ids
                 .split(',')

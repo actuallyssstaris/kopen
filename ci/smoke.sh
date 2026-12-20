@@ -411,7 +411,7 @@ json "state in the sync payload" "$(curl -s "$(api /kobo/v1/library/sync)")" \
 
 section "installable"
 manifest=$(curl -s "$BASE/manifest.webmanifest")
-json "manifest start" "$manifest" '.start_url' "/"
+json "manifest start" "$manifest" '.start_url' "/store"
 json "manifest display" "$manifest" '.display' "standalone"
 json "manifest icons" "$manifest" '[.icons[] | select(.sizes == "512x512")] | length' 2
 check "manifest type" "$(header content-type "$BASE/manifest.webmanifest")" "application/manifest+json"

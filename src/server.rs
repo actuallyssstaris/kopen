@@ -55,7 +55,7 @@ pub async fn start_server() {
             create_kobo_router().layer(CompressionLayer::new()),
         )
         .nest(&format!("{inner}/download"), create_download_router())
-        .route(&format!("{inner}/od/{{host}}/{{*path}}"), axum::routing::any(kobo::overdrive::forward))
+        .route(&format!("{inner}/od/{{host}}/{{*path}}"), axum::routing::any(kobo::overdrive::serve))
         .route(&format!("{inner}/upgrade/1.0/{{*rest}}"), axum::routing::get(kobo::standalone::upgrade_check))
         .merge(kobo::covers::create_cover_router(&format!("{inner}/covers")))
         .merge(drop::create_drop_router(inner))
@@ -200,7 +200,7 @@ async fn security_headers(
     let book_file = path.starts_with("/read/") && path.contains("/res/");
     let reader = path.starts_with("/read");
     // Proxied OverDrive pages carry their own inline scripts.
-    let capture = crate::kobo::overdrive::enabled() && path.contains("/od/");
+    let capture = crate::kobo::overdrive::capturing() && path.contains("/od/");
     let mut response = next.run(request).await;
     if capture {
         return response;

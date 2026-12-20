@@ -18,8 +18,23 @@ use serde_json::{json, Value};
 
 use crate::{accounts, auth::public_base};
 
+fn on(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| v == "1" || v == "true")
+}
+
+/// kOpen stands between the Kobo and OverDrive, either way round.
 pub fn enabled() -> bool {
-    std::env::var("OVERDRIVE_CAPTURE").is_ok_and(|v| v == "1" || v == "true")
+    capturing() || answering()
+}
+
+/// Pass every request on to OverDrive and write down what went by.
+pub fn capturing() -> bool {
+    on("OVERDRIVE_CAPTURE")
+}
+
+/// Answer the Kobo's library screens here instead of OverDrive.
+pub fn answering() -> bool {
+    on("OVERDRIVE_ANSWER")
 }
 
 /// Point the Kobo's OverDrive addresses at this server.
@@ -183,8 +198,131 @@ fn rewrite_root(text: &str, prefix: &str, host: &str) -> String {
     out
 }
 
-pub async fn forward(Path((host, path)): Path<(String, String)>, request: Request) -> Response {
-    if !enabled() || !allowed(&host) {
+// What the Kobo is told openDrive's library is. The ids are openDrive's own
+// and do not belong to any OverDrive library.
+const KEY: &str = "opendrive";
+const WEBSITE_ID: u32 = 90001;
+const ACCESS_ID: u32 = 90001;
+const BRANCH_ID: u32 = 90001;
+
+fn library_name() -> String {
+    std::env::var("OVERDRIVE_LIBRARY_NAME").unwrap_or_else(|_| "openDrive".to_string())
+}
+
+/// The library as the Kobo's library finder and its store expect it.
+fn library() -> Value {
+    let base = public_base();
+    json!({
+        "id": KEY,
+        "preferredKey": KEY,
+        "visitorKey": format!("{KEY}-visitor"),
+        "fulfillmentId": KEY,
+        "websiteId": WEBSITE_ID,
+        "accessId": ACCESS_ID,
+        "name": library_name(),
+        "status": "Live",
+        "type": "Library",
+        "isConsortium": false,
+        "accounts": [-1],
+        "settings": {
+            "primaryColor": { "hex": "#3b5b7a", "rgb": { "red": 59, "green": 91, "blue": 122 } },
+            "secondaryColor": { "hex": "#2c4242", "rgb": { "red": 44, "green": 66, "blue": 66 } },
+            "cookieSetting": "Never"
+        },
+        "links": { "libraryHome": { "href": base } },
+        "messages": [],
+        "recommendToLibraryEnabled": false,
+        "allowRecommendToLibrary": false,
+        "isAutocompleteEnabled": false,
+        "hasAdvantageAccounts": false,
+        "defaultLanguage": {
+            "languageCodes": ["fr-CA", "fr"],
+            "displayName": "French (Canadian)",
+            "nativeDisplayName": "Français (Canada)",
+            "defaultLanguageCode": "fr-CA"
+        }
+    })
+}
+
+/// The same library as a branch, which is what the finder's search returns.
+fn branch() -> Value {
+    let base = public_base();
+    json!({
+        "id": BRANCH_ID,
+        "name": library_name(),
+        "city": "Montréal",
+        "regionCode": "QC",
+        "region": "Quebec",
+        "countryCode": "CA",
+        "country": "Canada",
+        "latitude": 45.5089,
+        "longitude": -73.5617,
+        "links": [{ "name": "BranchLibraryUrl", "url": base }],
+        "isMemberInstantAccessSystem": false,
+        "videoAccountIdByWebsiteId": {},
+        "systemIds": [ACCESS_ID],
+        "systems": [{
+            "id": ACCESS_ID,
+            "websiteId": WEBSITE_ID,
+            "type": "Public Library",
+            "name": library_name(),
+            "preferredKey": KEY
+        }]
+    })
+}
+
+fn as_json(body: Value) -> Response {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    (headers, body.to_string()).into_response()
+}
+
+/// Requests openDrive has no answer for yet. They are written down so the
+/// next pass can answer them, and refused rather than guessed at.
+fn unanswered(method: &str, host: &str, path: &str, query: &str) -> Response {
+    write_log(json!({
+        "answered": false,
+        "method": method,
+        "url": format!("https://{host}/{path}{query}"),
+        "time": chrono::Utc::now().timestamp(),
+    }));
+    StatusCode::NOT_FOUND.into_response()
+}
+
+/// Answer the Kobo's own library screens as openDrive, in place of OverDrive.
+async fn answer(Path((host, path)): Path<(String, String)>, request: Request) -> Response {
+    if !allowed(&host) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let query = request.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+    let method = request.method().as_str().to_string();
+    let path = path.trim_start_matches('/');
+
+    match (host.as_str(), path) {
+        ("libraryfinder.api.overdrive.com", "v2/branches/search") => {
+            as_json(json!({ "branches": [branch()] }))
+        }
+        ("thunder.api.overdrive.com", "v2/libraries") => {
+            as_json(json!({ "items": [library()], "totalItems": 1 }))
+        }
+        _ => unanswered(&method, &host, path, &query),
+    }
+}
+
+/// Everything the Kobo sends to an OverDrive address arrives here.
+pub async fn serve(path: Path<(String, String)>, request: Request) -> Response {
+    if answering() {
+        answer(path, request).await
+    } else {
+        forward(path, request).await
+    }
+}
+
+async fn forward(Path((host, path)): Path<(String, String)>, request: Request) -> Response {
+    if !capturing() || !allowed(&host) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let prefix = format!("{}/{}/od", public_base(), accounts::token());

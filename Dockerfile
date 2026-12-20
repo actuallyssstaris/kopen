@@ -14,7 +14,7 @@ RUN touch src/main.rs && cargo build --release --locked
 
 # Adobe loans: libgourou's acsmdownloader, adept_activate and adept_loan_mgt,
 # built from source as static binaries. adept_remove is not built.
-FROM alpine:3.22 AS adept
+FROM alpine:3.25 AS adept
 
 ARG LIBGOUROU=e331b86b10587cc9a990ae9a155bd1619a5ee1a5
 ARG UPDFPARSER=6060d123441a06df699eb275ae5ffdd50409b8f3

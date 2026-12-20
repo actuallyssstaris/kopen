@@ -91,8 +91,14 @@ pub async fn forward(
     if !enabled() {
         return StatusCode::NOT_FOUND.into_response();
     }
+    // A path that still names the API after the prefix was stripped is a
+    // routing mistake here, not something to ask Kobo about.
+    let path = store_path(&uri);
+    if path.starts_with("/v1/") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
 
-    match send(method, &store_path(&uri), &headers, body).await {
+    match send(method, &path, &headers, body).await {
         Some(response) => into_response(response).await,
         None => StatusCode::BAD_GATEWAY.into_response(),
     }

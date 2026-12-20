@@ -29,6 +29,18 @@ jobs:
       - name: kcc answers
         run: docker run --rm --entrypoint kcc-c2e kopen:conversion -h >/dev/null
 
+      # The Adobe tools need OpenSSL's legacy provider, and a static binary
+      # cannot load it from a file. Catch that here rather than on a device.
+      - name: adept tools start
+        run: |
+          set -euo pipefail
+          printf no > bad.acsm
+          for tool in acsmdownloader adept_activate adept_loan_mgt; do
+            docker run --rm --entrypoint "$tool" -v "$PWD/bad.acsm:/bad.acsm:ro" \
+              kopen:conversion -D /nowhere bad.acsm >out.log 2>&1 || true
+            ! grep -q "legacy provider" out.log || { cat out.log; exit 1; }
+          done
+
       - name: convert a book
         run: |
           set -euo pipefail

@@ -183,6 +183,12 @@ fn patch_with(root: &mut Value, key: &str) {
     }
 }
 
-async fn stub() -> (StatusCode, &'static str) {
+// Kobo services kOpen has nothing to say about still want an answer, not an
+// error. A path that repeats the API prefix is a routing mistake, though, so
+// that one is left to fail.
+async fn stub(uri: axum::http::Uri) -> (StatusCode, &'static str) {
+    if uri.path().trim_start_matches('/').starts_with("v1/") {
+        return (StatusCode::NOT_FOUND, "{}");
+    }
     (StatusCode::OK, "{}")
 }

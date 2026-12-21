@@ -152,17 +152,12 @@ fn matches(book: &Book, query: &str) -> bool {
 }
 
 fn find(books: &[Book], id: &str) -> Option<Book> {
-    let wanted = id
+    let id = id
         .parse::<Uuid>()
         .ok()
         .or_else(|| lending::by_overdrive_id(id))?;
 
-    // A book the library lends rides along under an id of its own, so the
-    // reader can hold it apart from the same book on the shelf.
-    books
-        .iter()
-        .find(|book| book.id == wanted || book_id(&format!("catalog|{}", book.id)) == wanted)
-        .cloned()
+    books.iter().find(|book| book.id == id).cloned()
 }
 
 // Everything under /products.

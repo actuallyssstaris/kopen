@@ -216,12 +216,6 @@ impl SyncEvent {
             NewEntitlement: Entitlement::new(book).with_state(state),
         }
     }
-
-    pub fn catalog(book: &Book) -> Self {
-        Self {
-            NewEntitlement: Entitlement::catalog(book),
-        }
-    }
 }
 
 impl Entitlement {
@@ -251,30 +245,6 @@ impl Entitlement {
                 Id: book_id(&format!("series|{}", series.name)),
             });
         }
-
-        entitlement
-    }
-
-    /// A book the library lends that this person has not borrowed. The reader
-    /// keeps these apart from the books it owns and shows them under
-    /// OverDrive, so the entry gets an id of its own, no download, and the
-    /// OverDrive id the store answers to.
-    pub fn catalog(book: &Book) -> Self {
-        let mut entitlement = Self::empty(
-            book_id(&format!("catalog|{}", book.id)),
-            &stamp(book.modified),
-        );
-        entitlement.BookEntitlement.Accessibility = "Preview".to_string();
-        entitlement.BookEntitlement.OriginCategory = "External".to_string();
-        entitlement.BookMetadata.Title = book.title.clone();
-        entitlement.BookMetadata.Description = book.description.clone();
-        entitlement.BookMetadata.CoverImageId = book.id;
-        entitlement.BookMetadata.Contributors = vec![book.author.clone()];
-        entitlement.BookMetadata.ContributorRoles = vec![ContributorRole {
-            Name: book.author.clone(),
-        }];
-        entitlement.BookMetadata.ExternalIds =
-            vec![crate::library::lending::overdrive_id(&book.id)];
 
         entitlement
     }

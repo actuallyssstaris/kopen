@@ -330,21 +330,14 @@ async fn handle_sync(
     State(library): State<Arc<Mutex<LibraryState>>>,
     headers: HeaderMap,
 ) -> Response {
-    let (version, books, lendable, library_path) = {
+    let (version, books, library_path) = {
         let library = library
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let stock = crate::library::lending::borrowable();
 
         (
             library.version ^ crate::library::owners::generation().rotate_left(32),
             crate::library::owners::filter(&library.books),
-            library
-                .books
-                .iter()
-                .filter(|book| stock.contains(&book.id))
-                .cloned()
-                .collect::<Vec<Book>>(),
             library.path.clone(),
         )
     };
@@ -360,8 +353,7 @@ async fn handle_sync(
     let tags_due = known.as_ref().is_none_or(|token| token.tags != tags::generation());
 
     if store::enabled() || tags_due {
-        return sync_with_store(version, state, books, lendable, library_path, known, headers)
-            .await;
+        return sync_with_store(version, state, books, library_path, known, headers).await;
     }
 
     let compressed = accepts_gzip(&headers);
@@ -372,7 +364,7 @@ async fn handle_sync(
                 hit
             } else {
                 crate::accounts::blocking(move || {
-                    sync_body(version, state, &books, &lendable, &library_path, compressed)
+                    sync_body(version, state, &books, &library_path, compressed)
                 })
                 .await
                 .unwrap_or_else(|_| (Bytes::from_static(b"[]"), false))
@@ -402,7 +394,6 @@ async fn sync_with_store(
     version: u64,
     state: u64,
     books: Arc<Vec<Book>>,
-    lendable: Vec<Book>,
     library_path: String,
     known: Option<SyncToken>,
     headers: HeaderMap,
@@ -415,7 +406,7 @@ async fn sync_with_store(
         Vec::new()
     } else {
         let (body, _) = crate::accounts::blocking(move || {
-            sync_body(version, state, &books, &lendable, &library_path, false)
+            sync_body(version, state, &books, &library_path, false)
         })
         .await
         .unwrap_or_else(|_| (Bytes::from_static(b"[]"), false));
@@ -524,7 +515,6 @@ fn sync_body(
     version: u64,
     state: u64,
     books: &[Book],
-    lendable: &[Book],
     library_path: &str,
     compressed: bool,
 ) -> (Bytes, bool) {
@@ -543,7 +533,6 @@ fn sync_body(
 
             SyncEvent::new(book, state)
         })
-        .chain(lendable.iter().map(SyncEvent::catalog))
         .collect();
     let json = Bytes::from(serde_json::to_vec(&events).unwrap_or_default());
     let zipped = Bytes::from(gzip(&json));

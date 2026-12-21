@@ -727,34 +727,13 @@ pub fn overdrive_id(book: &uuid::Uuid) -> String {
     format!("od_{}", u64::from_be_bytes(half) % 100_000_000)
 }
 
-/// The book an OverDrive-style id belongs to, whether it is on loan or still
-/// on the shelf waiting to be borrowed.
+/// The book an OverDrive-style id belongs to.
 pub fn by_overdrive_id(id: &str) -> Option<uuid::Uuid> {
     let s = store();
-
     s.loans
         .iter()
-        .map(|loan| loan.book.as_str())
-        .chain(s.copies.keys().map(String::as_str))
-        .filter_map(|book| book.parse::<uuid::Uuid>().ok())
+        .filter_map(|loan| loan.book.parse::<uuid::Uuid>().ok())
         .find(|book| overdrive_id(book) == id)
-}
-
-/// Books a library here lends that the current person has not borrowed. These
-/// are what the reader should offer under OverDrive. Unlike [`hidden_set`] an
-/// admin sees them too: it is their library's stock, not a book kept from them.
-pub fn borrowable() -> Vec<uuid::Uuid> {
-    let s = store();
-    let me = accounts::current().map(|w| w.id);
-
-    s.copies
-        .iter()
-        .filter(|(_, where_)| where_.values().any(|&n| n > 0))
-        .filter(|(book, _)| {
-            !s.loans.iter().any(|l| &l.book == *book && Some(&l.user) == me.as_ref())
-        })
-        .filter_map(|(book, _)| book.parse().ok())
-        .collect()
 }
 
 /// Is this book on loan to the current person? Those are the ones the reader
